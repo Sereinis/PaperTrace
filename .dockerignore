@@ -1,0 +1,12 @@
+# 构建上下文采用白名单；密钥、论文、缓存、IDE与本机构建产物不进入Docker构建。
+**
+!requirements.txt
+!papertrace/
+!papertrace/*.py
+!deploy/
+!deploy/*.Dockerfile
+!java-client/
+!java-client/pom.xml
+!java-client/src/
+!java-client/src/main/
+!java-client/src/main/**

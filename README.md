@@ -21,6 +21,8 @@ v0.1 PDF 解析验证已经完成。v0.2 已支持保守文本清洗、章节感
 
 ## 环境要求
 
+可选使用[Docker Compose本地统一启动](docs/local-compose.md)，统一构建并启动Java/Python，默认仅发布本机18080端口，使用独立持久化论文库；保留下面的直接运行方式。已完成实际镜像构建、空库健康接口和共享卷重建保留检查；代理环境的额外构建设置及限制见说明，不是公网部署方案，容器内真实模型业务尚未验收。
+
 Java业务后端提供本机 `POST /api/questions`，通过REST调用 `python -m papertrace.service_cli` 加载的Python论文问答服务，复用标准分块向量与查询缓存，支持错误分类和用量投影。已完成模拟联调及一次真实开发题端到端冒烟（1次生成、0次新向量）；不代表报告内容验收。构建见 [Java后端](java-client/README.md)，启动、费用和超时边界见 [内部服务说明](docs/internal-service.md)。
 
 Spring Boot现提供本地问答页面（默认 `http://127.0.0.1:8080/`）：选择已加载论文、输入问题、逐条查看中文结论和英文原文、页码、chunk身份、缺失项及生成token统计。`GET /api/documents`从Python读取仅含论文ID及分块数的目录，不触发模型。页面不解析模型HTML/Markdown，不存储问题历史，失败不自动重试。已支持可选本地PDF上传和七字段后台报告；使用方式见[问答页面](docs/question-workspace.md)及[实验报告工作台](docs/report-workspace.md)。线上用户API配置尚未实现。

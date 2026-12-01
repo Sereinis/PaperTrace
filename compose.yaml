@@ -1,0 +1,59 @@
+name: papertrace-local
+services:
+  python:
+    build:
+      context: .
+      dockerfile: deploy/python.Dockerfile
+    init: true
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    volumes:
+      - library:/var/lib/papertrace
+      - type: bind
+        source: ./.env
+        target: /app/.env
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:${PAPERTRACE_HTTP_PORT:-18080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+  java:
+    build:
+      context: .
+      dockerfile: deploy/java.Dockerfile
+    # 共享网络空间使内部服务继续仅监听回环，无需放开Python或Java客户端白名单。
+    network_mode: service:python
+    depends_on:
+      python:
+        condition: service_healthy
+    init: true
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      PAPERTRACE_LIBRARY_DIR: /var/lib/papertrace
+      PAPERTRACE_INTERNAL_URL: http://127.0.0.1:8765
+    volumes:
+      - library:/var/lib/papertrace
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8080/api/documents"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+volumes:
+  library:

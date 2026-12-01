@@ -4,6 +4,8 @@
 
 ## 启动
 
+也可使用[Docker Compose统一启动](local-compose.md)，无需手动分别配置两个进程；该方式使用新的独立命名卷，不会自动导入现有本地论文库。
+
 在项目根目录启动 Python，使用被 Git 忽略的 artifacts 保存上传文件和缓存：
 
 ```powershell
