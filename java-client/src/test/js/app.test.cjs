@@ -31,13 +31,15 @@ class Element {
 
 /** 启动独立脚本沙箱，所有网络响应均为测试对象。 */
 async function boot(options = {}) {
-  const ids = new Map(), calls = [], allCalls = [], downloads = [], revoked = [];
+  const ids = new Map(), calls = [], allCalls = [], downloads = [], revoked = [], navigations = [];
   const element = id => { if (!ids.has(id)) ids.set(id, new Element()); return ids.get(id); };
   const answerPanel = new Element(), body = new Element();
   const documents = options.documents ?? [{documentId: 'a', chunkCount: 1}];
   const context = {
     document: {getElementById: element, createElement: tag => new Element(tag),
-      querySelector: () => answerPanel, body},
+      querySelector: selector => selector === 'meta[name="csrf-token"]'
+        ? (options.csrfToken ? {content: options.csrfToken} : null) : answerPanel, body},
+    window: {location: {replace: url => navigations.push(url)}},
     Option: class extends Element {
       /** 构造安全文本选项。 */
       constructor(text, value) { super('option', text); this.value = value; }
@@ -76,9 +78,21 @@ async function boot(options = {}) {
   await new Promise(resolve => setImmediate(resolve));
   /** 触发一次表单提交。 */
   const send = () => { element('query').value = 'q'; return element('question-form').listeners.submit({preventDefault() {}}); };
-  return {element, calls, allCalls, send, body, answerPanel, downloads, revoked,
+  return {element, calls, allCalls, send, body, answerPanel, downloads, revoked, navigations,
     upload: () => element('upload').listeners.click()};
 }
+
+test('会话令牌与 DeepSeek 密钥同时发送，会话过期后回到登录页', async () => {
+  const app = await boot({csrfToken: 'test-csrf', respond: async () => ({status: 401, ok: false})});
+  app.element('generation-source').value = 'personal';
+  app.element('generation-key').value = 'test-deepseek';
+  await app.send();
+  const request = app.calls.find(call => call.url === '/api/questions').request;
+  assert.equal(request.headers['X-CSRF-TOKEN'], 'test-csrf');
+  assert.equal(request.headers['X-DeepSeek-Api-Key'], 'test-deepseek');
+  assert.ok(app.allCalls.filter(({request}) => request.method !== 'POST').every(({request}) => !request.headers));
+  assert.deepEqual(app.navigations, ['/login']);
+});
 
 /** 构造与Java投影一致的回答，允许逐字段覆盖。 */
 function answer(overrides = {}) {

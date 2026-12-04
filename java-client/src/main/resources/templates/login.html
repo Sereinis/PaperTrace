@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · PaperTrace</title>
+  <link rel="stylesheet" href="/app.css?v=20261204-login-1">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/">PaperTrace</a><span class="local">私有工作台</span></header>
+  <main class="login-layout">
+    <section class="panel" aria-labelledby="login-title">
+      <h1 id="login-title">管理员登录</h1>
+      <p class="login-error" th:if="${param.error != null}" role="alert">用户名或密码不正确。</p>
+      <p class="hint" th:if="${param.logout != null}" role="status">已退出登录。</p>
+      <form class="login-form" action="/login" method="post">
+        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+        <label for="username">用户名</label>
+        <input id="username" name="username" autocomplete="username" maxlength="64" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="72" required>
+        <button type="submit">登录</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

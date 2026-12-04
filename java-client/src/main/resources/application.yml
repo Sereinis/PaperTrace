@@ -1,6 +1,17 @@
 server:
   address: 127.0.0.1
   port: 8080
+  tomcat:
+    use-relative-redirects: true
+  servlet:
+    session:
+      timeout: 30m
+      tracking-modes: cookie
+      cookie:
+        name: PAPERTRACE_SESSION
+        http-only: true
+        same-site: lax
+        secure: ${PAPERTRACE_SESSION_COOKIE_SECURE:false}
 spring:
   servlet:
     multipart:
@@ -10,6 +21,10 @@ spring:
     deserialization:
       fail-on-unknown-properties: true
 papertrace:
+  auth:
+    enabled: ${PAPERTRACE_AUTH_ENABLED:false}
+    username: ${PAPERTRACE_ADMIN_USERNAME:admin}
+    password: ${PAPERTRACE_ADMIN_PASSWORD:}
   library-dir: ${PAPERTRACE_LIBRARY_DIR:}
   internal-service-url: ${PAPERTRACE_INTERNAL_URL:http://127.0.0.1:8765}
   internal-timeout-seconds: ${PAPERTRACE_INTERNAL_TIMEOUT_SECONDS:120}

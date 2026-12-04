@@ -7,7 +7,7 @@ var client = new PaperTracePythonClient("http://127.0.0.1:8765");
 String json = client.ask("What mechanism does the model use?", "paper-a");
 ```
 
-基于 Java 21、Spring Boot 3.5.7 与 Maven，提供本机问答、上传与后台报告业务接口，调用独立 Python HTTP 服务，不通过子进程执行 Python。支持本地请求级DeepSeek密钥转发，见[用户生成API配置](../docs/user-generation-api.md)；不包含登录认证、数据库、多租户或公网部署。
+基于 Java 21、Spring Boot 3.5.7 与 Maven，提供本机问答、上传与后台报告业务接口，并通过 HTTP 调用独立 Python 服务。支持请求级 DeepSeek 密钥转发与可配置的单管理员登录。[用户生成 API 配置](../docs/user-generation-api.md) · [私有工作台登录](../docs/private-login.md)
 
 ## Spring Boot 骨架
 

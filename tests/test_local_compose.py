@@ -75,7 +75,7 @@ def test_health_checks_read_only_and_start_order(compose_config):
     services = compose_config["services"]
     assert services["java"]["depends_on"]["python"]["condition"] == "service_healthy"
     assert "/healthz" in " ".join(services["python"]["healthcheck"]["test"])
-    assert "/api/documents" in " ".join(services["java"]["healthcheck"]["test"])
+    assert "/healthz" in " ".join(services["java"]["healthcheck"]["test"])
     for service in services.values():
         assert service["restart"] == "no" and service["read_only"] is True
         assert service["cap_drop"] == ["ALL"]

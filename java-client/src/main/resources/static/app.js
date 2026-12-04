@@ -10,6 +10,7 @@
   const reportExport = byId("report-export"), reportExportState = byId("report-export-state");
   const generationSource = byId("generation-source"), generationKey = byId("generation-key");
   const generationState = byId("generation-state"), generationFields = byId("generation-key-fields");
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
   let exportableReport = null;
   const reportFields = ["research_question", "datasets", "model", "baselines", "training_settings", "evaluation_metrics", "results"];
   const reportLabels = ["研究问题", "数据集", "模型", "对照方法", "训练设置", "评价指标", "实验结果"];
@@ -46,6 +47,18 @@
     internal_timeout: "等待内部服务超时；上游可能仍在执行，请勿立即重复提交。",
     internal_service_unavailable: "内部论文服务暂不可用，请检查Python服务。"
   };
+  /** 为业务写请求附上页面的 CSRF 令牌，会话失效时要求重新登录。 */
+  async function apiFetch(url, options) {
+    if (csrfToken && options.method === "POST") {
+      options = {...options, headers: {...options.headers, "X-CSRF-TOKEN": csrfToken}};
+    }
+    const response = await fetch(url, options);
+    if (csrfToken && response.status === 401) {
+      window.location.replace("/login");
+      throw new Error("登录会话已失效");
+    }
+    return response;
+  }
   /** 只在提交问答或报告时读取当前输入，不保存至浏览器存储或GET请求。 */
   function generationHeaders() {
     const headers = {"Content-Type": "application/json"};
@@ -173,7 +186,7 @@
     exportableReport = null; reportExport.disabled = true; reportExportState.textContent = "";
     reportReading = true; reportRefresh.disabled = true; setBusy(busy);
     try {
-      const response = await fetch("/api/reports", {cache: "no-store"});
+      const response = await apiFetch("/api/reports", {cache: "no-store"});
       if (!response.ok && (await response.json())?.code === "reports_disabled") {
         reportsAvailable = false; reportBusy = false;
         reportResult.replaceChildren(); reportTasks.replaceChildren();
@@ -273,7 +286,7 @@
     const id = globalThis.crypto.randomUUID();
     reportBusy = true; setBusy(busy); reportState.textContent = "正在提交报告任务…";
     try {
-      const response = await fetch("/api/reports", {method: "POST", headers,
+      const response = await apiFetch("/api/reports", {method: "POST", headers,
         body: JSON.stringify({requestId: id, documentId: select.value, experimentScope: byId("report-scope").value.trim(), resultTarget: target})});
       const data = await response.json();
       if (!response.ok) {
@@ -294,7 +307,7 @@
     select.replaceChildren(new Option("正在加载论文…", ""));
     byId("catalog-state").textContent = "正在读取已加载论文…";
     try {
-      const response = await fetch("/api/documents", {cache: "no-store"});
+      const response = await apiFetch("/api/documents", {cache: "no-store"});
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (!Array.isArray(data.documents) || data.documents.some(d => typeof d.documentId !== "string"
@@ -314,7 +327,7 @@
   }
   /** 读取并校验任务状态，只展示固定错误说明，不自动重试网络错误。 */
   async function loadUploads() {
-    const response = await fetch("/api/uploads", {cache: "no-store"});
+    const response = await apiFetch("/api/uploads", {cache: "no-store"});
     if (!response.ok) throw new Error();
     const tasks = await response.json();
     if (!Array.isArray(tasks) || tasks.some(t => !t || typeof t.documentId !== "string"
@@ -357,7 +370,7 @@
     uploadState.textContent = "正在上传…";
     try {
       const formData = new FormData(); formData.append("file", selected);
-      const response = await fetch("/api/uploads", {method: "POST", body: formData});
+      const response = await apiFetch("/api/uploads", {method: "POST", body: formData});
       const data = await response.json();
       if (!response.ok) { uploadState.textContent = `${uploadErrors[data?.code] || "上传失败"}；不会自动重试。`; return; }
       if (!data || !/^pdf_[0-9a-f]{64}$/.test(data.documentId)) throw new Error();
@@ -429,7 +442,7 @@
     state.textContent = "正在检索证据并生成答案，请勿重复提交。关闭页面不代表上游任务取消。";
     setBusy(true);
     try {
-      const response = await fetch("/api/questions", {method: "POST", headers, body: JSON.stringify(sent)});
+      const response = await apiFetch("/api/questions", {method: "POST", headers, body: JSON.stringify(sent)});
       const data = await response.json();
       if (!response.ok) {
         badge.textContent = "未完成";

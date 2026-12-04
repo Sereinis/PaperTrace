@@ -1,16 +1,24 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta th:if="${authEnabled}" name="csrf-token" th:content="${_csrf.token}">
   <title>PaperTrace · 论文证据问答</title>
-  <link rel="stylesheet" href="/app.css?v=20261201-user-api-1">
-  <script src="/app.js?v=20261201-user-api-1" defer></script>
+  <link rel="stylesheet" href="/app.css?v=20261204-login-1">
+  <script src="/app.js?v=20261204-login-1" defer></script>
 </head>
 <body>
-  <header class="topbar"><a class="brand" href="/">PaperTrace<span>论文证据问答</span></a><span class="local">本地工作台</span></header>
+  <header class="topbar">
+    <a class="brand" href="/">PaperTrace<span>论文证据问答</span></a>
+    <span class="local" th:unless="${authEnabled}">本地工作台</span>
+    <form class="logout-form" th:if="${authEnabled}" action="/logout" method="post">
+      <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+      <button class="secondary" type="submit">退出登录</button>
+    </form>
+  </header>
   <main>
     <section class="intro"><p class="eyebrow">READ · ASK · TRACE</p><h1>让回答有据可查。</h1><p>在已加载的论文中提问，沿着原文引用回到证据。</p></section>
     <section class="panel generation-config" aria-labelledby="generation-title">

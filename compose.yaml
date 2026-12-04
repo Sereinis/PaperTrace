@@ -47,10 +47,14 @@ services:
       SERVER_ADDRESS: 0.0.0.0
       PAPERTRACE_LIBRARY_DIR: /var/lib/papertrace
       PAPERTRACE_INTERNAL_URL: http://127.0.0.1:8765
+      PAPERTRACE_AUTH_ENABLED: ${PAPERTRACE_AUTH_ENABLED:-false}
+      PAPERTRACE_ADMIN_USERNAME: ${PAPERTRACE_ADMIN_USERNAME:-admin}
+      PAPERTRACE_ADMIN_PASSWORD: ${PAPERTRACE_ADMIN_PASSWORD:-}
+      PAPERTRACE_SESSION_COOKIE_SECURE: ${PAPERTRACE_SESSION_COOKIE_SECURE:-false}
     volumes:
       - library:/var/lib/papertrace
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8080/api/documents"]
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8080/healthz"]
       interval: 10s
       timeout: 5s
       retries: 6

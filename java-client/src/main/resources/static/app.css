@@ -7,3 +7,7 @@
 .report-grid label{margin:8px 0}.report-box .document-row button{width:auto;margin-top:0}.report-section{overflow-wrap:anywhere}.report-box input:focus-visible{outline:3px solid #93b9a0;outline-offset:3px}
 .generation-config{margin-bottom:24px}.generation-config h2{margin-bottom:8px}.generation-config select{max-width:420px}.generation-config input{width:100%;max-width:520px;border:1px solid #cad7ce;border-radius:8px;padding:11px 12px;font:inherit;background:white;color:var(--ink)}.generation-config button{margin:10px 0 0 8px}.generation-config input:focus-visible{outline:3px solid #93b9a0;outline-offset:3px}
 @media(max-width:760px){.generation-config button{margin-left:0;display:block}}
+.login-layout{max-width:480px;margin:36px auto}.login-layout h1{font-size:28px;margin:0 0 16px}
+.login-form input:not([type=hidden]){width:100%;border:1px solid #cad7ce;border-radius:8px;padding:11px 12px;font:inherit;color:var(--ink);background:white}
+.login-form input:focus-visible{outline:3px solid #93b9a0;outline-offset:3px}.login-form button[type=submit]{justify-content:center}
+.login-error{color:#913f31;font-size:13px}.logout-form button[type=submit]{margin:0}
