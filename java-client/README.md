@@ -7,7 +7,7 @@ var client = new PaperTracePythonClient("http://127.0.0.1:8765");
 String json = client.ask("What mechanism does the model use?", "paper-a");
 ```
 
-基于 Java 21、Spring Boot 3.5.7 与 Maven，提供本机问答、上传与后台报告业务接口，调用独立 Python HTTP 服务，不通过子进程执行 Python。不包含认证、数据库、多租户、公网部署或线上用户 API 密钥配置。
+基于 Java 21、Spring Boot 3.5.7 与 Maven，提供本机问答、上传与后台报告业务接口，调用独立 Python HTTP 服务，不通过子进程执行 Python。支持本地请求级DeepSeek密钥转发，见[用户生成API配置](../docs/user-generation-api.md)；不包含登录认证、数据库、多租户或公网部署。
 
 ## Spring Boot 骨架
 
@@ -50,4 +50,4 @@ node --test src/test/js/app.test.cjs
 
 内部连接超时3秒，请求默认120秒，可用 `PAPERTRACE_INTERNAL_TIMEOUT_SECONDS` 配置1—300秒。超时不证明Python或模型任务已取消，已发送请求可能计费，不能自动重试。当前仍为同步问答，异步任务与公网限流未实现。
 
-Python服务可用 `python -m papertrace.service_cli` 独立加载论文、向量快照和查询缓存，详见 [真实服务启动与错误分类](../docs/internal-service.md)。Java不启动Python，不加载模型密钥。已通过一次真实开发题端到端冒烟：1次DeepSeek、0新向量、3071 tokens，引用和结构验证不等于总体语义验收。
+Python服务可用 `python -m papertrace.service_cli` 独立加载论文、向量快照和查询缓存，详见 [真实服务启动与错误分类](../docs/internal-service.md)。Java不启动Python、不加载本地模型密钥文件；可转发当前请求显式提供的生成密钥，不持久化。已通过一次真实开发题端到端冒烟：1次DeepSeek、0新向量、3071 tokens，引用和结构验证不等于总体语义验收。

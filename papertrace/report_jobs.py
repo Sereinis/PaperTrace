@@ -9,7 +9,8 @@ from pathlib import Path
 from papertrace.embedding_cache import atomic_write_json
 from papertrace.experiment_report import build_experiment_report, ReportError, _FIELD_BY_ID
 from papertrace.generation import safe_usage
-from papertrace.internal_service import ServiceError, _strict_object, _reject_constant
+from papertrace.internal_service import (ServiceError, _strict_object, _reject_constant,
+                                        validate_api_key, generation_error_code, GENERATION_ERRORS)
 from papertrace.result_graph import validate_target
 
 FIELDS = tuple(_FIELD_BY_ID)
@@ -154,7 +155,8 @@ class ReportJobs:
         if (payload["request_id"] != identity or task["status"] not in {"queued", "processing", "ready", "failed"}
                 or type(task["completed_fields"]) is not int or not 0 <= task["completed_fields"] <= 7
                 or task["current_field"] not in (*FIELDS, None)
-                or task["error_code"] not in (None, "interrupted", "field_failed", "report_failed")):
+                or task["error_code"] not in (None, "interrupted", "field_failed", "report_failed",
+                                             *GENERATION_ERRORS.values())):
             raise ValueError("报告任务状态无效")
         if ((task["status"] == "failed") != (task["error_code"] is not None)
                 or (task["status"] in {"ready", "failed", "queued"} and task["current_field"] is not None)
@@ -185,9 +187,10 @@ class ReportJobs:
         with self._guard:
             return [self._public(task) for task in self._tasks.values()]
 
-    def submit(self, payload):
+    def submit(self, payload, *, api_key=None):
         """先持久化幂等请求再创建后台任务，同一请求身份不会重复计费。"""
         payload = _request(payload)
+        validate_api_key(api_key)
         identity = payload["request_id"]
         with self._guard:
             if identity in self._tasks:
@@ -201,6 +204,7 @@ class ReportJobs:
             selected = imported if imported is not None else self.service
             if payload["document_id"] not in selected.document_ids:
                 raise ServiceError("document_not_found")
+            generator = selected.generator_for(api_key)
             if not self.service._lock.acquire(blocking=False):
                 raise ServiceError("service_busy")
             try:
@@ -208,7 +212,7 @@ class ReportJobs:
                         "error_code": None, "generation": None, "result": None}
                 atomic_write_json(task, self.root / f"{identity}.json")
                 self._tasks[identity] = task
-                self._thread = threading.Thread(target=self._run, args=(identity, selected), daemon=True)
+                self._thread = threading.Thread(target=self._run, args=(identity, selected, generator), daemon=True)
                 self._thread.start()
             except Exception:
                 if identity in self._tasks:
@@ -229,7 +233,7 @@ class ReportJobs:
             atomic_write_json(task, self.root / f"{identity}.json")
             self._tasks[identity] = task
 
-    def _run(self, identity, selected):
+    def _run(self, identity, selected, generator):
         """逐字段生成并记录进度，失败只发布安全分类和合法用量。"""
         try:
             payload = self._tasks[identity]["request"]
@@ -239,7 +243,7 @@ class ReportJobs:
                 self._update(identity, status="processing", current_field=field, completed_fields=completed)
 
             report = self.builder(payload["document_id"], payload["experiment_scope"], selected.chunks,
-                                  retriever_factory=selected.retriever_factory, generator=selected.generator,
+                                  retriever_factory=selected.retriever_factory, generator=generator,
                                   top_k=selected.top_k, max_tokens=selected.max_tokens,
                                   result_target=payload["result_target"], progress=progress)
             result = project_report(report)
@@ -251,14 +255,19 @@ class ReportJobs:
                          result=result, generation=result["generation"])
         except Exception as error:
             generation = None
+            code = "field_failed" if isinstance(error, ReportError) else "report_failed"
             if isinstance(error, ReportError):
+                cause = error.diagnostics.get("cause") or {}
+                mapped = generation_error_code(cause.get("code"), cause)
+                if mapped in GENERATION_ERRORS.values():
+                    code = mapped
                 try:
                     generation = _generation(error.diagnostics.get("generation"))
                 except (ValueError, TypeError):
                     pass
             try:
                 self._update(identity, status="failed", current_field=None,
-                             error_code="field_failed" if isinstance(error, ReportError) else "report_failed",
+                             error_code=code,
                              generation=generation, result=None)
             except Exception:
                 # 存储不可用时仅在内存标记失败；重启仍会把磁盘未完成状态标为中断。

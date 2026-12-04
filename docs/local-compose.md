@@ -6,7 +6,7 @@
 
 安装并启动Docker Desktop，切换到Linux容器，使用支持`docker compose`的版本。首次构建需要下载基础镜像、Python依赖和Maven依赖。Java构建与运行使用21，Python使用3.12；镜像标签和依赖版本范围尚未锁定到摘要，不保证跨日期字节级复现。
 
-项目根目录必须已有本地`.env`，填写`SILICONFLOW_API_KEY`和`DEEPSEEK_API_KEY`；没有时可参考`.env.example`创建，已有文件不要覆盖。只读挂载给Python，Java和浏览器不接收密钥。不要把密钥写到Compose文件或命令行，也不要分享配置文件。
+项目根目录必须已有本地`.env`，填写`SILICONFLOW_API_KEY`和`DEEPSEEK_API_KEY`；没有时可参考`.env.example`创建，已有文件不要覆盖。只读挂载给Python，Java和浏览器不接收根.env中的默认密钥；[网页自填生成密钥](user-generation-api.md)是单独的请求级转发。不要把密钥写到Compose文件或命令行，也不要分享配置文件。
 
 模型密钥文件与Compose插值配置分开：下列命令显式使用仅含非敏感端口设置的`deploy/compose.env.example`，不把根目录`.env`当作Compose插值来源。端口默认18080，避开IDE里的8080；可在当前终端设置`PAPERTRACE_HTTP_PORT`覆盖。不要同时让本地进程与容器使用同一个论文库。
 
@@ -74,4 +74,4 @@ Compose两项服务均healthy，`http://127.0.0.1:18080/`返回200；Java目录�
 
 新增Maven构建约束测试后Python全量1146项（部署约束8项）通过；Java68项、Node38项为上一实现轮结果，本轮无对应业务逻辑改动，未重复运行。未上传论文、读取密钥正文或调用真实模型；容器上传、问答、生成报告及浏览器视觉仍未实测。代理文件只留在Git忽略的本地artifacts，Docker设置备份保留在用户Docker配置目录。
 
-现有直接启动服务未停止或替换，既有本机数据未迁移。用户自填API、鉴权、限流、HTTPS和公网部署尚未实现；报告语义支持、跨字段一致性和内容完整性依然未验证。
+现有直接启动服务未停止或替换，既有本机数据未迁移。本地用户自填生成密钥已接入；鉴权、限流、HTTPS和公网部署尚未实现；报告语义支持、跨字段一致性和内容完整性依然未验证。

@@ -21,7 +21,8 @@ public class QuestionController {
 
     /** 校验请求后返回经过业务层解析的问答结果。 */
     @PostMapping
-    public ResponseEntity<QuestionResponse> ask(@Valid @RequestBody QuestionRequest request) {
-        return ResponseEntity.ok(service.ask(request.query(), request.documentId()));
+    public ResponseEntity<QuestionResponse> ask(@Valid @RequestBody QuestionRequest request,
+                                               jakarta.servlet.http.HttpServletRequest httpRequest) {
+        return ResponseEntity.ok(service.ask(request.query(), request.documentId(), GenerationCredentials.read(httpRequest)));
     }
 }

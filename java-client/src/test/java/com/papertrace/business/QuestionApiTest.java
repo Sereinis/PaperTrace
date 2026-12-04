@@ -31,6 +31,7 @@ class QuestionApiTest {
     private static volatile int upstreamStatus;
     private static volatile String upstreamBody;
     private static volatile String received;
+    private static volatile String receivedKey;
     @Autowired private TestRestTemplate rest;
 
     /** 启动本机模拟上游，记录请求并返回可控制的响应。 */
@@ -39,6 +40,7 @@ class QuestionApiTest {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/v1/question", exchange -> {
                 CALLS.incrementAndGet();
+                receivedKey = exchange.getRequestHeaders().getFirst("X-DeepSeek-Api-Key");
                 received = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 byte[] bytes = upstreamBody.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
@@ -105,6 +107,50 @@ class QuestionApiTest {
         assertThat(response.getBody().path("result").has("evidence")).isFalse();
         assertThat(response.getBody().path("result").has("generation")).isFalse();
         assertThat(JSON.readTree(received).get("document_id").asText()).isEqualTo("a");
+        assertThat(CALLS.get()).isEqualTo(1);
+    }
+
+    /** 自填认证只随当次内部请求转发，后续默认请求没有残留。 */
+    @Test
+    void forwardsRequestKeyWithoutEchoOrSharedState() {
+        var headers = headers();
+        headers.set("X-DeepSeek-Api-Key", "synthetic-personal-key");
+        var response = rest.postForEntity("/api/questions", new HttpEntity<>(
+                "{\"query\":\"attention\",\"documentId\":\"a\"}", headers), JsonNode.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(receivedKey).isEqualTo("synthetic-personal-key");
+        assertThat(received).doesNotContain("synthetic-personal-key");
+        assertThat(response.getBody().toString()).doesNotContain("synthetic-personal-key");
+        ask("{\"query\":\"attention\",\"documentId\":\"a\"}");
+        assertThat(receivedKey).isNull();
+        assertThat(CALLS.get()).isEqualTo(2);
+    }
+
+    /** 重复或非法密钥在调用Python前拒绝。 */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"space key", "duplicate", "oversize"})
+    void rejectsInvalidCredentials(String kind) {
+        var headers = headers();
+        headers.set("X-DeepSeek-Api-Key", kind.equals("oversize") ? "x".repeat(513) : kind);
+        if (kind.equals("duplicate")) headers.add("X-DeepSeek-Api-Key", "second");
+        var response = rest.postForEntity("/api/questions", new HttpEntity<>(
+                "{\"query\":\"attention\",\"documentId\":\"a\"}", headers), JsonNode.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        assertThat(response.getBody().path("code").asText()).isEqualTo("invalid_api_key");
+        assertThat(CALLS.get()).isZero();
+    }
+
+    /** 官方认证、余额与限频分类透传安全码，不透传上游正文。 */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"generation_auth_failed", "generation_balance_insufficient", "generation_rate_limited"})
+    void projectsCredentialError(String code) {
+        upstreamStatus = 502;
+        upstreamBody = "{\"ok\":false,\"error\":{\"code\":\"" + code
+                + "\",\"message\":\"synthetic-secret\",\"service_version\":\"papertrace-internal-question-v1\",\"usage\":null}}";
+        var response = ask("{\"query\":\"attention\",\"documentId\":\"a\"}");
+        assertThat(response.getStatusCode().value()).isEqualTo(502);
+        assertThat(response.getBody().path("code").asText()).isEqualTo(code);
+        assertThat(response.getBody().toString()).doesNotContain("synthetic-secret");
         assertThat(CALLS.get()).isEqualTo(1);
     }
 

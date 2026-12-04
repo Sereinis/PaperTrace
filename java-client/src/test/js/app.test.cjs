@@ -253,6 +253,75 @@ function fillReport(app) {
   app.element('report-model-type').value = 'single';
 }
 
+test('自填密钥仅进入问答请求头，切回默认与清除不残留', async () => {
+  const app = await boot();
+  assert.equal(app.element('generation-key').disabled, true);
+  app.element('generation-source').value = 'personal';
+  app.element('generation-source').listeners.change();
+  assert.equal(app.element('generation-key-fields').hidden, false);
+  app.element('generation-key').value = 'synthetic-personal';
+  await app.send();
+  assert.equal(app.calls.at(-1).request.headers['X-DeepSeek-Api-Key'], 'synthetic-personal');
+  assert.doesNotMatch(app.calls.at(-1).request.body, /synthetic-personal/);
+  app.element('generation-clear').listeners.click();
+  assert.equal(app.element('generation-key').value, '');
+  const before = app.calls.length;
+  await app.send();
+  assert.equal(app.calls.length, before);
+  assert.match(app.element('generation-state').textContent, /未提交/);
+  app.element('generation-key').value = 'synthetic-other';
+  app.element('generation-source').value = 'server';
+  app.element('generation-source').listeners.change();
+  assert.equal(app.element('generation-key').value, '');
+  await app.send();
+  assert.equal(app.calls.at(-1).request.headers['X-DeepSeek-Api-Key'], undefined);
+  assert.ok(app.allCalls.filter(c => c.request.method !== 'POST').every(c => !c.request.headers?.['X-DeepSeek-Api-Key']));
+});
+
+for (const key of ['', 'white space', 'bad\nkey', '中文', 'x'.repeat(513)]) {
+  test('非法自填认证阻止问答与报告提交', async () => {
+    const app = await boot(); fillReport(app);
+    app.element('generation-source').value = 'personal';
+    app.element('generation-key').value = key;
+    await app.send();
+    await app.element('report-submit').listeners.click();
+    assert.equal(app.allCalls.filter(c => c.request.method === 'POST').length, 0);
+  });
+}
+
+test('报告固定提交时的密钥，清除页面输入不影响只读轮询或本地导出', async () => {
+  let release, posted = false;
+  const app = await boot({reports: () => posted ? [reportTask()] : [],
+    reportResponse: () => new Promise(resolve => { release = resolve; })});
+  fillReport(app);
+  app.element('generation-source').value = 'personal';
+  app.element('generation-key').value = 'synthetic-report';
+  const pending = app.element('report-submit').listeners.click();
+  app.element('generation-clear').listeners.click();
+  const submitted = app.allCalls.find(c => c.request.method === 'POST');
+  assert.equal(submitted.request.headers['X-DeepSeek-Api-Key'], 'synthetic-report');
+  assert.doesNotMatch(submitted.request.body, /synthetic-report/);
+  posted = true; release({ok: true, json: async () => reportTask('queued')});
+  await pending;
+  app.element('report-export').listeners.click();
+  assert.doesNotMatch(await app.downloads[0].text(), /synthetic-report/);
+  assert.ok(app.allCalls.filter(c => c.request.method !== 'POST').every(c => !c.request.headers?.['X-DeepSeek-Api-Key']));
+});
+
+for (const [code, message] of [['generation_auth_failed', /密钥无效/],
+  ['generation_balance_insufficient', /余额不足/], ['generation_rate_limited', /频率受限/]]) {
+  test('问答与失败报告展示认证分类且不回显正文：' + code, async () => {
+    const failed = reportTask('failed'); failed.errorCode = code;
+    const app = await boot({reports: () => [failed],
+      respond: async () => ({ok: false, json: async () => ({code, message: 'synthetic-secret', usage: null})})});
+    assert.match(app.element('report-state').textContent, message);
+    await app.send();
+    assert.match(app.element('request-state').textContent, message);
+    assert.doesNotMatch(app.element('request-state').textContent, /synthetic-secret/);
+    assert.equal(app.allCalls.filter(c => c.request.method === 'POST').length, 1);
+  });
+}
+
 test('重载读取完整报告，纯文本引用、七字段及未知用量小计', async () => {
   const app = await boot({reports: () => [reportTask()]});
   assert.match(text(app.element('report-result')), /研究问题/);

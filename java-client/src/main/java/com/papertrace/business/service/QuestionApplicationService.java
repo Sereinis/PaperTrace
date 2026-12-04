@@ -27,8 +27,14 @@ public class QuestionApplicationService {
 
     /** 调用 Python 服务并解析为业务层外壳，拒绝畸形成功响应。 */
     public QuestionResponse ask(String query, String documentId) {
+        return ask(query, documentId, null);
+    }
+
+    /** 使用请求专属密钥，保留未提供时的服务器默认配置路径。 */
+    public QuestionResponse ask(String query, String documentId, String apiKey) {
         try {
-            JsonNode envelope = objectMapper.readTree(pythonClient.ask(query, documentId));
+            JsonNode envelope = objectMapper.readTree(apiKey == null ? pythonClient.ask(query, documentId)
+                    : pythonClient.ask(query, documentId, apiKey));
             if (envelope == null || !envelope.path("ok").isBoolean() || !envelope.path("ok").booleanValue()
                     || !"papertrace-internal-question-v1".equals(text(envelope, "service_version"))) {
                 throw new IllegalStateException("内部协议版本或成功状态无效");
@@ -117,10 +123,11 @@ public class QuestionApplicationService {
             String code = text(detail, "code");
             int expected = switch (code) {
                 case "document_not_found" -> 404;
-                case "invalid_input", "invalid_json", "invalid_content_length" -> 400;
+                case "invalid_input", "invalid_json", "invalid_content_length", "invalid_api_key" -> 400;
                 case "context_too_large" -> 422;
                 case "service_busy" -> 503;
-                case "retrieval_failed", "generation_failed", "citation_invalid",
+                case "retrieval_failed", "generation_failed", "generation_auth_failed",
+                        "generation_balance_insufficient", "generation_rate_limited", "citation_invalid",
                         "answer_contract_invalid", "invalid_generation_result" -> 502;
                 default -> throw new IllegalStateException();
             };

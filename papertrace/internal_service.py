@@ -11,12 +11,31 @@ from typing import Callable
 
 from papertrace.qa import QAError, answer_question
 from papertrace.embedding_cache import validate_chunks
-from papertrace.generation import safe_usage
+from papertrace.generation import DeepSeekGenerator, DEFAULT_MODEL, safe_usage
 
 
 SERVICE_VERSION = "papertrace-internal-question-v1"
 MAX_REQUEST_BYTES = 256 * 1024
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+API_KEY_HEADER = "X-DeepSeek-Api-Key"
+GENERATION_ERRORS = {401: "generation_auth_failed", 403: "generation_auth_failed",
+                     402: "generation_balance_insufficient", 429: "generation_rate_limited"}
+
+
+def validate_api_key(value):
+    """只校验显式请求密钥，不读取配置、截断或回显非法输入。"""
+    if value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 512
+                              or any(not 33 <= ord(char) <= 126 for char in value)):
+        raise ServiceError("invalid_api_key")
+    return value
+
+
+def generation_error_code(code, diagnostics):
+    """仅将生成层的官方HTTP状态映射为固定错误，不推断检索错误。"""
+    if code == "generation_failed" and isinstance(diagnostics, dict):
+        status = diagnostics.get("http_status")
+        return GENERATION_ERRORS.get(status, code) if type(status) is int else code
+    return code
 
 
 class ServiceError(ValueError):
@@ -64,12 +83,21 @@ class QuestionService:
                 counts[row["document_id"]] = row["chunk_count"]
         return [{"document_id": identity, "chunk_count": counts[identity]} for identity in sorted(counts)]
 
-    def answer(self, query: str, document_id: str) -> dict:
+    def generator_for(self, api_key=None):
+        """创建本次请求专用生成器，不更改共享服务、环境或本地配置。"""
+        validate_api_key(api_key)
+        if api_key is None:
+            return self.generator
+        return DeepSeekGenerator(api_key=api_key, model=getattr(self.generator, "model", DEFAULT_MODEL),
+                                 timeout=getattr(self.generator, "timeout", 60.0))
+
+    def answer(self, query: str, document_id: str, *, api_key=None) -> dict:
         """执行一条论文范围内问答并返回既有安全结果结构。"""
         if not isinstance(query, str) or not query.strip():
             raise ServiceError("query 必须是非空字符串")
         if not isinstance(document_id, str) or not document_id.strip():
             raise ServiceError("document_id 必须是非空字符串")
+        validate_api_key(api_key)
         imported = self.library.service(document_id) if self.library is not None else None
         if document_id not in self.document_ids and imported is None:
             raise ServiceError("document_not_found")
@@ -77,10 +105,10 @@ class QuestionService:
             raise ServiceError("service_busy")
         try:
             if imported is not None:
-                return imported.answer(query, document_id)
+                return imported.answer(query, document_id, api_key=api_key)
             return answer_question(
                 query, document_id, self.chunks,
-                retriever_factory=self.retriever_factory, generator=self.generator,
+                retriever_factory=self.retriever_factory, generator=self.generator_for(api_key),
                 top_k=self.top_k, max_tokens=self.max_tokens,
             )
         finally:
@@ -207,11 +235,17 @@ def make_handler(service: QuestionService):
                 self._send(*_error("request_timeout", "读取请求超时或中断", 408))
                 return
             try:
+                keys = self.headers.get_all(API_KEY_HEADER, [])
+                if len(keys) > 1:
+                    raise ServiceError("invalid_api_key")
+                api_key = validate_api_key(keys[0] if keys else None)
+                if importing and keys:
+                    raise ServiceError("invalid_api_key")
                 if reporting:
                     if service.reports is None:
                         self._send(*_error("reports_disabled", "未配置报告任务目录", 503))
                         return
-                    task = service.reports.submit(payload)
+                    task = service.reports.submit(payload, api_key=api_key)
                     self._send(202, _json_bytes({"ok": True, "service_version": SERVICE_VERSION, "task": task}))
                     return
                 if importing:
@@ -227,15 +261,16 @@ def make_handler(service: QuestionService):
                     self._send(200, _json_bytes({"ok": True, "service_version": SERVICE_VERSION,
                                                 "document": imported}))
                     return
-                result = service.answer(payload["query"], payload["document_id"])
+                result = service.answer(payload["query"], payload["document_id"], api_key=api_key)
                 body = _json_bytes({"ok": True, "service_version": SERVICE_VERSION, "result": result})
             except QAError as error:
                 status = 400 if error.code == "invalid_input" else 422 if error.code == "context_too_large" else 502
-                self._send(*_error(error.code, "问答请求未完成；不会自动重试", status,
+                code = generation_error_code(error.code, error.diagnostics)
+                self._send(*_error(code, "问答请求未完成；不会自动重试", status,
                                    usage=error.diagnostics.get("usage")))
                 return
             except ServiceError as error:
-                code = error.code if error.code in {"document_not_found", "service_busy", "report_limit", "request_conflict"} else "invalid_input"
+                code = error.code if error.code in {"document_not_found", "service_busy", "report_limit", "request_conflict", "invalid_api_key"} else "invalid_input"
                 status = {"document_not_found": 404, "service_busy": 503,
                           "report_limit": 409, "request_conflict": 409}.get(code, 400)
                 self._send(*_error(code, "论文不存在或服务暂不可处理此请求", status))

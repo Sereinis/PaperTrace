@@ -39,16 +39,22 @@ public final class PaperTracePythonClient {
 
     /** 调用单问题接口并返回已校验 HTTP 状态的原始 JSON。 */
     public String ask(String query, String documentId) throws IOException, InterruptedException {
+        return ask(query, documentId, null);
+    }
+
+    /** 仅把本次生成密钥转发给固定内部接口，不放入JSON正文。 */
+    public String ask(String query, String documentId, String apiKey) throws IOException, InterruptedException {
         if (query == null || query.isBlank() || documentId == null || documentId.isBlank()) {
             throw new IllegalArgumentException("query 和 documentId 必须非空");
         }
         String body = "{\"query\":\"" + escape(query) + "\",\"document_id\":\""
                 + escape(documentId) + "\"}";
-        HttpRequest request = HttpRequest.newBuilder(baseUri.resolve("/v1/question"))
+        var builder = HttpRequest.newBuilder(baseUri.resolve("/v1/question"))
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (apiKey != null) builder.header("X-DeepSeek-Api-Key", apiKey);
+        HttpRequest request = builder.build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {
             throw new PythonResponseException(response.statusCode(), response.body());
@@ -69,8 +75,14 @@ public final class PaperTracePythonClient {
 
     /** 提交或读取后台报告任务，仅访问固定本机端点，不自动重试。 */
     public String reports(String json) throws IOException, InterruptedException {
+        return reports(json, null);
+    }
+
+    /** 报告只在提交时接收密钥，读取历史任务不转发密钥。 */
+    public String reports(String json, String apiKey) throws IOException, InterruptedException {
         var builder = HttpRequest.newBuilder(baseUri.resolve("/v1/reports"))
                 .timeout(Duration.ofSeconds(15)).header("Content-Type", "application/json");
+        if (json != null && apiKey != null) builder.header("X-DeepSeek-Api-Key", apiKey);
         var request = json == null ? builder.GET().build()
                 : builder.POST(HttpRequest.BodyPublishers.ofString(json)).build();
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());

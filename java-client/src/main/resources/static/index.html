@@ -6,13 +6,25 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>PaperTrace · 论文证据问答</title>
-  <link rel="stylesheet" href="/app.css">
-  <script src="/app.js?v=20261120-report-export-1" defer></script>
+  <link rel="stylesheet" href="/app.css?v=20261201-user-api-1">
+  <script src="/app.js?v=20261201-user-api-1" defer></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/">PaperTrace<span>论文证据问答</span></a><span class="local">本地工作台</span></header>
   <main>
     <section class="intro"><p class="eyebrow">READ · ASK · TRACE</p><h1>让回答有据可查。</h1><p>在已加载的论文中提问，沿着原文引用回到证据。</p></section>
+    <section class="panel generation-config" aria-labelledby="generation-title">
+      <h2 id="generation-title">生成模型配置</h2>
+      <label for="generation-source">DeepSeek 官方 API</label>
+      <select id="generation-source"><option value="server">使用服务器配置</option><option value="personal">使用自己的密钥</option></select>
+      <div id="generation-key-fields" hidden>
+        <label for="generation-key">DeepSeek API 密钥</label>
+        <input id="generation-key" type="password" maxlength="512" autocomplete="off" spellcheck="false" disabled>
+        <button id="generation-clear" type="button" class="secondary">清除密钥</button>
+      </div>
+      <p class="hint">自填密钥仅用于问答和报告，刷新页面后需重新填写；服务器会代发请求。已提交的后台报告继续使用提交时的配置。PDF处理和检索向量仍使用服务器的硅基流动配置。</p>
+      <p id="generation-state" class="hint" role="status" aria-live="polite">当前使用服务器配置。</p>
+    </section>
     <div class="workspace">
       <section class="panel compose" aria-labelledby="ask-title">
         <h2 id="ask-title">提出问题</h2>

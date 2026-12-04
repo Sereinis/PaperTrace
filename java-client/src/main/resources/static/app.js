@@ -8,10 +8,16 @@
   const reportSubmit = byId("report-submit"), reportState = byId("report-state"), reportResult = byId("report-result");
   const reportTasks = byId("report-tasks"), reportRefresh = byId("report-refresh");
   const reportExport = byId("report-export"), reportExportState = byId("report-export-state");
+  const generationSource = byId("generation-source"), generationKey = byId("generation-key");
+  const generationState = byId("generation-state"), generationFields = byId("generation-key-fields");
   let exportableReport = null;
   const reportFields = ["research_question", "datasets", "model", "baselines", "training_settings", "evaluation_metrics", "results"];
   const reportLabels = ["研究问题", "数据集", "模型", "对照方法", "训练设置", "评价指标", "实验结果"];
-  const reportErrors = {interrupted: "服务重启，任务已中断", field_failed: "字段生成或复核失败", report_failed: "报告执行或保存失败",
+  const credentialErrors = {invalid_api_key: "密钥格式无效，请重新填写",
+    generation_auth_failed: "DeepSeek 密钥无效或无访问权限，请检查所用密钥",
+    generation_balance_insufficient: "DeepSeek 账户余额不足，请充值或更换密钥",
+    generation_rate_limited: "DeepSeek 请求频率受限，请稍后手动重试"};
+  const reportErrors = {...credentialErrors, interrupted: "服务重启，任务已中断", field_failed: "字段生成或复核失败", report_failed: "报告执行或保存失败",
     reports_disabled: "未配置报告任务目录", service_busy: "已有问答或报告正在执行", request_conflict: "任务身份冲突",
     report_limit: "已达到50份任务上限，请由维护者归档后重启", invalid_input: "报告输入无效", invalid_request: "报告输入无效",
     document_not_found: "论文不存在", internal_service_unavailable: "报告服务不可用，请检查Python服务"};
@@ -26,7 +32,7 @@
     import_already_attempted: "任务已尝试，不会自动续跑", import_busy: "已有论文正在处理",
     upload_conflict: "文件目录已存在，需要人工检查", upload_storage_failed: "文件保存失败"
   };
-  const errors = {
+  const errors = {...credentialErrors,
     invalid_request: "请求字段无效，请检查问题和论文。", invalid_input: "请求输入不符合约定。",
     invalid_json: "请求格式无效。", invalid_content_length: "请求长度无效。",
     document_not_found: "这篇论文已不在服务中，请刷新论文列表。",
@@ -40,6 +46,26 @@
     internal_timeout: "等待内部服务超时；上游可能仍在执行，请勿立即重复提交。",
     internal_service_unavailable: "内部论文服务暂不可用，请检查Python服务。"
   };
+  /** 只在提交问答或报告时读取当前输入，不保存至浏览器存储或GET请求。 */
+  function generationHeaders() {
+    const headers = {"Content-Type": "application/json"};
+    if (generationSource.value !== "personal") return headers;
+    const key = generationKey.value;
+    if (!/^[\x21-\x7e]{1,512}$/.test(key)) {
+      generationState.textContent = "请填写有效的 DeepSeek 密钥；本次未提交。";
+      return null;
+    }
+    headers["X-DeepSeek-Api-Key"] = key;
+    return headers;
+  }
+  /** 切回服务器配置时清空密钥；清除不取消已经提交的后台任务。 */
+  function updateGenerationSource() {
+    const personal = generationSource.value === "personal";
+    generationFields.hidden = !personal;
+    generationKey.disabled = !personal;
+    if (!personal) generationKey.value = "";
+    generationState.textContent = personal ? "当前使用自填密钥；后续问答和报告由该账户计费。" : "当前使用服务器配置。";
+  }
   /** 所有模型及论文内容都作为纯文本节点展示，不解释HTML或Markdown。 */
   function node(tag, text, className) {
     const value = document.createElement(tag);
@@ -78,7 +104,8 @@
         || !["queued", "processing", "ready", "failed"].includes(task.status)
         || !Number.isSafeInteger(task.completedFields) || task.completedFields < 0 || task.completedFields > 7
         || (task.currentField !== null && !reportFields.includes(task.currentField))
-        || (task.errorCode !== null && !["interrupted", "field_failed", "report_failed"].includes(task.errorCode))
+        || (task.errorCode !== null && !["interrupted", "field_failed", "report_failed",
+          "generation_auth_failed", "generation_balance_insufficient", "generation_rate_limited"].includes(task.errorCode))
         || ((task.status === "failed") !== (task.errorCode !== null))) throw new Error();
     if ((["queued", "failed"].includes(task.status) && task.currentField !== null)
         || (task.status === "queued" && task.completedFields !== 0)) throw new Error();
@@ -232,6 +259,8 @@
   /** 提交固定目标的后台报告，失败不自动重提。 */
   async function submitReport() {
     if (busy || uploadBusy || reportBusy || reportReading || !reportsAvailable || !select.value) return;
+    const headers = generationHeaders();
+    if (!headers) return;
     const conditions = byId("report-conditions").value.split(",").map(v => v.trim()).filter(Boolean);
     const allowed = new Set(["model_selection", "checkpoint_averaging", "decoding", "evaluation_protocol"]);
     const target = {model: byId("report-model").value.trim(), task: byId("report-task").value.trim(),
@@ -244,7 +273,7 @@
     const id = globalThis.crypto.randomUUID();
     reportBusy = true; setBusy(busy); reportState.textContent = "正在提交报告任务…";
     try {
-      const response = await fetch("/api/reports", {method: "POST", headers: {"Content-Type": "application/json"},
+      const response = await fetch("/api/reports", {method: "POST", headers,
         body: JSON.stringify({requestId: id, documentId: select.value, experimentScope: byId("report-scope").value.trim(), resultTarget: target})});
       const data = await response.json();
       if (!response.ok) {
@@ -390,6 +419,8 @@
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (busy || uploadBusy || reportBusy || reportReading || !form.reportValidity() || !query.value.trim()) return;
+    const headers = generationHeaders();
+    if (!headers) return;
     const sent = {query: query.value, documentId: select.value};
     result.replaceChildren();
     usage.textContent = "";
@@ -398,7 +429,7 @@
     state.textContent = "正在检索证据并生成答案，请勿重复提交。关闭页面不代表上游任务取消。";
     setBusy(true);
     try {
-      const response = await fetch("/api/questions", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(sent)});
+      const response = await fetch("/api/questions", {method: "POST", headers, body: JSON.stringify(sent)});
       const data = await response.json();
       if (!response.ok) {
         badge.textContent = "未完成";
@@ -423,6 +454,14 @@
   reportRefresh.addEventListener("click", () => loadReports());
   reportTasks.addEventListener("change", () => loadReports(reportTasks.value));
   reportExport.addEventListener("click", exportReport);
+  generationSource.addEventListener("change", updateGenerationSource);
+  byId("generation-clear").addEventListener("click", () => {
+    generationKey.value = "";
+    generationState.textContent = "已清除页面密钥；已提交任务仍继续，后续自填请求需重新填写。";
+  });
+  generationKey.value = "";
+  generationSource.value = "server";
+  updateGenerationSource();
   loadDocuments();
   observeUploads().catch(() => {
     uploadBusy = false; setBusy(busy);

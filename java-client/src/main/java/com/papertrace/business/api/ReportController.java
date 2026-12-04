@@ -15,8 +15,9 @@ public class ReportController {
     public ReportController(ReportApplicationService service) { this.service = service; }
     /** 返回已持久化的后台任务，失败不自动重提。 */
     @PostMapping
-    public ResponseEntity<ReportResponse> submit(@Valid @RequestBody ReportRequest request) {
-        return ResponseEntity.accepted().body(service.submit(request));
+    public ResponseEntity<ReportResponse> submit(@Valid @RequestBody ReportRequest request,
+                                               jakarta.servlet.http.HttpServletRequest httpRequest) {
+        return ResponseEntity.accepted().body(service.submit(request, GenerationCredentials.read(httpRequest)));
     }
     /** 返回任务进度与已完成报告的安全投影。 */
     @GetMapping

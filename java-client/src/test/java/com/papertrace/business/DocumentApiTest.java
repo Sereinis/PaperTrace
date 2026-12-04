@@ -128,8 +128,8 @@ class DocumentApiTest {
         var response = rest.getForEntity("/", String.class);
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody()).contains("论文证据问答", "question-form", "Content-Security-Policy",
-                "/app.js?v=20261120-report-export-1");
-        assertThat(rest.getForObject("/app.js?v=20261120-report-export-1", String.class))
+                "/app.js?v=20261201-user-api-1", "generation-key", "autocomplete=\"off\"");
+        assertThat(rest.getForObject("/app.js?v=20261201-user-api-1", String.class))
                 .contains("function exportReport()", "reportExport.disabled = !exportableReport");
         assertThat(rest.getForObject("/app.js", String.class)).contains("textContent", "/api/questions");
         assertThat(rest.getForObject("/app.css", String.class)).contains("@media");

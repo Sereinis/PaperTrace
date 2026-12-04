@@ -25,6 +25,7 @@ class ReportApiTest {
     private static final AtomicInteger CALLS = new AtomicInteger();
     private static volatile JsonNode response, received;
     private static volatile String method;
+    private static volatile String receivedKey;
     private static volatile int status;
     private static final String ID = "12345678-1234-4234-8234-123456789abc";
     private static final HttpServer UPSTREAM = upstream();
@@ -35,6 +36,7 @@ class ReportApiTest {
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/v1/reports", exchange -> {
                 CALLS.incrementAndGet(); method = exchange.getRequestMethod();
+                receivedKey = exchange.getRequestHeaders().getFirst("X-DeepSeek-Api-Key");
                 byte[] input = exchange.getRequestBody().readAllBytes();
                 received = input.length == 0 ? null : MAPPER.readTree(input);
                 byte[] body = MAPPER.writeValueAsBytes(response);
@@ -110,6 +112,33 @@ class ReportApiTest {
         assertThat(listed.getBody().at("/0/generation/totalUsage").isNull()).isTrue();
         assertThat(listed.getBody().at("/0/result/sections/0/answer/claims/0/citations/0/pageNumber").asInt()).isEqualTo(2);
         assertThat(listed.getBody().toString()).doesNotContain("private-candidate", "private-audit");
+    }
+
+    /** 提交携带请求密钥，后续历史读取不需要密钥且不回显。 */
+    @Test void forwardsKeyOnlyOnReportSubmission() throws Exception {
+        ((ObjectNode) response).set("task", task(false)); status = 202;
+        var headers = new org.springframework.http.HttpHeaders();
+        headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        headers.set("X-DeepSeek-Api-Key", "synthetic-report-key");
+        var submitted = rest.postForEntity("/api/reports",
+                new org.springframework.http.HttpEntity<>(request(), headers), JsonNode.class);
+        assertThat(submitted.getStatusCode().value()).isEqualTo(202);
+        assertThat(receivedKey).isEqualTo("synthetic-report-key");
+        assertThat(received.toString()).doesNotContain("synthetic-report-key");
+        assertThat(submitted.getBody().toString()).doesNotContain("synthetic-report-key");
+        status = 200; response = envelope(); ((ObjectNode) response).putArray("tasks").add(task(false));
+        assertThat(rest.getForEntity("/api/reports", JsonNode.class).getStatusCode().value()).isEqualTo(200);
+        assertThat(receivedKey).isNull();
+    }
+
+    /** 失败报告可发布安全的认证分类，不误报为任务结构损坏。 */
+    @ParameterizedTest @ValueSource(strings = {"generation_auth_failed", "generation_balance_insufficient", "generation_rate_limited"})
+    void readsCredentialFailure(String code) throws Exception {
+        var failed = task(false).put("status", "failed").put("error_code", code);
+        ((ObjectNode) response).putArray("tasks").add(failed);
+        var listed = rest.getForEntity("/api/reports", JsonNode.class);
+        assertThat(listed.getStatusCode().value()).isEqualTo(200);
+        assertThat(listed.getBody().at("/0/errorCode").asText()).isEqualTo(code);
     }
     @ParameterizedTest @ValueSource(strings = {"identity", "order", "semantic", "quote", "usage", "partial"})
     void rejectsCorruptUpstream(String kind) throws Exception {

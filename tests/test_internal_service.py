@@ -173,7 +173,7 @@ def test_safe_qa_failure_categories_and_usage(code, status):
     service = QuestionService([], KeywordRetriever, FakeGenerator())
     calls = []
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         """只抛出合成安全诊断以验证传输外壳。"""
         calls.append(1)
         raise QAError("secret raw error", code=code, usage=usage)

@@ -25,6 +25,11 @@ public class ReportApplicationService {
 
     /** 提交一次幂等任务，不重试失败或不确定结果。 */
     public ReportResponse submit(ReportRequest request) {
+        return submit(request, null);
+    }
+
+    /** 密钥仅作为本次提交的请求头，不进入幂等请求或历史结果。 */
+    public ReportResponse submit(ReportRequest request, String apiKey) {
         try {
             if (new HashSet<>(request.resultTarget().requiredConditions()).size() != request.resultTarget().requiredConditions().size())
                 throw new QuestionServiceException("invalid_input", 400, null, null);
@@ -36,7 +41,7 @@ public class ReportApplicationService {
                     .put("dataset", request.resultTarget().dataset()).put("split", request.resultTarget().split())
                     .put("model_type", request.resultTarget().modelType());
             target.set("required_conditions", mapper.valueToTree(request.resultTarget().requiredConditions()));
-            var envelope = call(mapper.writeValueAsString(payload));
+            var envelope = call(mapper.writeValueAsString(payload), apiKey);
             var node = envelope.path("task");
             if (!payload.equals(node.path("request"))) throw new IllegalStateException();
             return project(node);
@@ -71,7 +76,8 @@ public class ReportApplicationService {
         int completed = integer(node, "completed_fields", 7);
         if (!Set.of("queued", "processing", "ready", "failed").contains(status)
                 || (field != null && !FIELDS.contains(field))
-                || (code != null && !Set.of("interrupted", "field_failed", "report_failed").contains(code)))
+                || (code != null && !Set.of("interrupted", "field_failed", "report_failed", "generation_auth_failed",
+                    "generation_balance_insufficient", "generation_rate_limited").contains(code)))
             throw new IllegalStateException();
         if ((status.equals("failed") && code == null) || (!status.equals("failed") && code != null)
                 || (status.equals("ready") && (completed != 7 || field != null))
@@ -132,8 +138,13 @@ public class ReportApplicationService {
 
     /** 上游错误按固定码映射，不透传message或原始正文。 */
     private JsonNode call(String payload) {
+        return call(payload, null);
+    }
+
+    /** 在固定端点提交请求专属认证，错误继续按白名单净化。 */
+    private JsonNode call(String payload, String apiKey) {
         try {
-            var envelope = mapper.readTree(client.reports(payload));
+            var envelope = mapper.readTree(apiKey == null ? client.reports(payload) : client.reports(payload, apiKey));
             if (envelope == null || !envelope.path("ok").isBoolean() || !envelope.path("ok").booleanValue()
                     || !"papertrace-internal-question-v1".equals(text(envelope, "service_version"))) throw new IllegalStateException();
             return envelope;
@@ -143,7 +154,7 @@ public class ReportApplicationService {
                 var detail = envelope.path("error");
                 String code = text(detail, "code");
                 int status = switch (code) {
-                    case "invalid_input", "invalid_json" -> 400;
+                    case "invalid_input", "invalid_json", "invalid_api_key" -> 400;
                     case "document_not_found" -> 404;
                     case "service_busy", "reports_disabled" -> 503;
                     case "request_conflict", "report_limit" -> 409;
