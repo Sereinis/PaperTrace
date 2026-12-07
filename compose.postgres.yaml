@@ -1,0 +1,33 @@
+services:
+  python:
+    networks: [default, database]
+  java:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PAPERTRACE_DB_ENABLED: "true"
+      PAPERTRACE_DB_URL: jdbc:postgresql://postgres:5432/papertrace
+      PAPERTRACE_DB_USERNAME: papertrace
+      PAPERTRACE_DB_PASSWORD: ${PAPERTRACE_DB_PASSWORD:?set PAPERTRACE_DB_PASSWORD in the private Compose file}
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: "no"
+    environment:
+      POSTGRES_DB: papertrace
+      POSTGRES_USER: papertrace
+      POSTGRES_PASSWORD: ${PAPERTRACE_DB_PASSWORD:?set PAPERTRACE_DB_PASSWORD in the private Compose file}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "papertrace", "-d", "papertrace"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+networks:
+  database:
+    internal: true
+volumes:
+  postgres_data:

@@ -1,9 +1,12 @@
 package com.papertrace.business.config;
 
+import com.papertrace.business.storage.PostgresAdminStore;
+import com.papertrace.business.storage.PostgresAdminStore.Account;
 import java.nio.charset.StandardCharsets;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,6 +17,9 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
@@ -27,6 +33,7 @@ public class AdminSecurityConfig {
     @Bean
     SecurityFilterChain workbenchSecurity(
             HttpSecurity http,
+            ObjectProvider<PostgresAdminStore> adminStores,
             @Value("${papertrace.auth.enabled}") boolean enabled,
             @Value("${papertrace.auth.username}") String username,
             @Value("${papertrace.auth.password}") String password) throws Exception {
@@ -40,7 +47,7 @@ public class AdminSecurityConfig {
         var api = PathPatternRequestMatcher.withDefaults().matcher("/api/**");
         var loginPage = new LoginUrlAuthenticationEntryPoint("/login");
         loginPage.setFavorRelativeUris(true);
-        http.authenticationProvider(adminProvider(username, password))
+        http.authenticationProvider(adminProvider(username, password, adminStores.getIfAvailable()))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/login", "/app.css", "/healthz").permitAll()
@@ -65,8 +72,24 @@ public class AdminSecurityConfig {
         return http.build();
     }
 
-    /** 仅在内存中保留单管理员的 BCrypt 散列，拒绝不符合配置要求的凭据。 */
-    private DaoAuthenticationProvider adminProvider(String username, String password) {
+    /** 数据库模式从持久化账号认证，本地模式使用内存账号。 */
+    private DaoAuthenticationProvider adminProvider(String username, String password, PostgresAdminStore store) {
+        var encoder = new BCryptPasswordEncoder();
+        UserDetailsService users;
+        if (store == null) {
+            users = new InMemoryUserDetailsManager(adminUser(configuredAdmin(username, password, encoder)));
+        } else {
+            if (store.find().isEmpty()) store.initialize(configuredAdmin(username, password, encoder));
+            users = name -> store.find().filter(account -> account.username().equals(name))
+                    .map(this::adminUser).orElseThrow(() -> new UsernameNotFoundException("管理员不存在"));
+        }
+        var provider = new DaoAuthenticationProvider(users);
+        provider.setPasswordEncoder(encoder);
+        return provider;
+    }
+
+    /** 校验初始凭据并为账号生成 BCrypt 散列。 */
+    private Account configuredAdmin(String username, String password, BCryptPasswordEncoder encoder) {
         if (!username.matches("[A-Za-z0-9_.-]{1,64}")) {
             throw new IllegalStateException("管理员用户名须为 1 至 64 个字母、数字、点、下划线或连字符");
         }
@@ -74,10 +97,11 @@ public class AdminSecurityConfig {
                 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new IllegalStateException("启用登录需要设置至少 16 个字符、最多 72 个 UTF-8 字节的管理员密码");
         }
-        var encoder = new BCryptPasswordEncoder();
-        var admin = User.withUsername(username).password(encoder.encode(password)).roles("ADMIN").build();
-        var provider = new DaoAuthenticationProvider(new InMemoryUserDetailsManager(admin));
-        provider.setPasswordEncoder(encoder);
-        return provider;
+        return new Account(username, encoder.encode(password));
+    }
+
+    /** 将持久化账号转换为 Spring Security 使用的用户对象。 */
+    private UserDetails adminUser(Account account) {
+        return User.withUsername(account.username()).password(account.passwordHash()).roles("ADMIN").build();
     }
 }

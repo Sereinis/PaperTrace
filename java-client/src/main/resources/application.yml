@@ -25,6 +25,11 @@ papertrace:
     enabled: ${PAPERTRACE_AUTH_ENABLED:false}
     username: ${PAPERTRACE_ADMIN_USERNAME:admin}
     password: ${PAPERTRACE_ADMIN_PASSWORD:}
+  db:
+    enabled: ${PAPERTRACE_DB_ENABLED:false}
+    url: ${PAPERTRACE_DB_URL:}
+    username: ${PAPERTRACE_DB_USERNAME:papertrace}
+    password: ${PAPERTRACE_DB_PASSWORD:}
   library-dir: ${PAPERTRACE_LIBRARY_DIR:}
   internal-service-url: ${PAPERTRACE_INTERNAL_URL:http://127.0.0.1:8765}
   internal-timeout-seconds: ${PAPERTRACE_INTERNAL_TIMEOUT_SECONDS:120}

@@ -114,3 +114,29 @@ def test_maven_proxy_settings_are_optional_build_secret():
     assert "-s /run/secrets/maven_settings" in source
     assert "COPY settings" not in source and "ARG HTTP_PROXY" not in source
     assert "ssl.insecure" not in source and "ssl.allowall" not in source
+
+
+def test_postgres_overlay_needs_password_and_only_uses_internal_network():
+    """数据库模式需要显式凭据，数据库端口与数据卷独立于工作台。"""
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("未安装 Docker CLI")
+    environment = os.environ.copy()
+    environment["COMPOSE_DISABLE_ENV_FILE"] = "1"
+    environment.pop("PAPERTRACE_DB_PASSWORD", None)
+    command = [docker, "compose", "--env-file", "deploy/compose.private.env.example",
+               "-f", "compose.yaml", "-f", "compose.postgres.yaml", "config", "--format", "json"]
+    missing = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, timeout=30)
+    assert missing.returncode != 0
+    assert b"PAPERTRACE_DB_PASSWORD" in missing.stderr
+    environment["PAPERTRACE_DB_PASSWORD"] = "compose-test-placeholder"
+    result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, timeout=30)
+    assert result.returncode == 0
+    config = json.loads(result.stdout)
+    assert config["networks"]["database"]["internal"] is True
+    db = config["services"]["postgres"]
+    assert set(db["networks"]) == {"database"}
+    assert not db.get("ports")
+    assert db["volumes"][0]["source"] == "postgres_data"
+    assert config["services"]["java"]["depends_on"]["postgres"]["condition"] == "service_healthy"
+    assert "PAPERTRACE_DB_PASSWORD" not in config["services"]["python"].get("environment", {})
