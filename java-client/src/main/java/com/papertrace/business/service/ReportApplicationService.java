@@ -8,6 +8,7 @@ import com.papertrace.business.config.WorkspaceIdentity;
 import com.papertrace.internal.PaperTracePythonClient;
 import com.papertrace.business.service.QuestionApplicationService.QuestionServiceException;
 import java.util.*;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /** 代理异步报告任务，校验上游身份、字段顺序、引用与用量后投影。 */
@@ -15,13 +16,15 @@ import org.springframework.stereotype.Service;
 public class ReportApplicationService {
     private final PaperTracePythonClient client;
     private final ObjectMapper mapper;
+    private final MemberQuotaService quota;
     private static final List<String> FIELDS = List.of("research_question", "datasets", "model", "baselines",
             "training_settings", "evaluation_metrics", "results");
     private static final List<String> LABELS = List.of("研究问题", "数据集", "模型", "对照方法", "训练设置", "评价指标", "实验结果");
 
     /** 注入受限本机客户端，不保存密钥。 */
-    public ReportApplicationService(PaperTracePythonClient client, ObjectMapper mapper) {
-        this.client = client; this.mapper = mapper;
+    public ReportApplicationService(PaperTracePythonClient client, ObjectMapper mapper,
+                                    @Nullable MemberQuotaService quota) {
+        this.client = client; this.mapper = mapper; this.quota = quota;
     }
 
     /** 提交一次幂等任务，不重试失败或不确定结果。 */
@@ -31,7 +34,8 @@ public class ReportApplicationService {
 
     /** 密钥仅作为本次提交的请求头，不进入幂等请求或历史结果。 */
     public ReportResponse submit(ReportRequest request, String apiKey) {
-        if (!WorkspaceIdentity.canReadDocument(request.documentId(), WorkspaceIdentity.memberId())) {
+        var member = WorkspaceIdentity.memberId();
+        if (!WorkspaceIdentity.canReadDocument(request.documentId(), member)) {
             throw new QuestionServiceException("document_not_found", 404, null, null);
         }
         try {
@@ -45,11 +49,24 @@ public class ReportApplicationService {
                     .put("dataset", request.resultTarget().dataset()).put("split", request.resultTarget().split())
                     .put("model_type", request.resultTarget().modelType());
             target.set("required_conditions", mapper.valueToTree(request.resultTarget().requiredConditions()));
-            var envelope = call(mapper.writeValueAsString(payload), apiKey);
+            var json = mapper.writeValueAsString(payload);
+            if (quota != null && member != null) {
+                // 已持久化的任务跨日也可复用，额度耗尽时仍可查询。
+                var tasks = call(null).path("tasks");
+                if (!tasks.isArray() || tasks.size() > 50) throw new IllegalStateException();
+                for (var task : tasks) {
+                    var previous = task.path("request");
+                    if (!request.requestId().equals(text(previous, "request_id"))) continue;
+                    if (!previous.equals(payload)) throw new QuestionServiceException("request_conflict", 409, null, null);
+                    return project(task);
+                }
+                quota.consumeReport(member, request.requestId(), json);
+            }
+            var envelope = call(json, apiKey);
             var node = envelope.path("task");
             if (!payload.equals(node.path("request"))) throw new IllegalStateException();
             return project(node);
-        } catch (QuestionServiceException error) { throw error; }
+        } catch (QuestionServiceException | MemberQuotaService.QuotaException error) { throw error; }
         catch (Exception error) { throw unavailable(error); }
     }
 

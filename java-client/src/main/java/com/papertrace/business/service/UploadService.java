@@ -25,6 +25,7 @@ public class UploadService {
     private final PaperTracePythonClient client;
     private final ObjectMapper mapper;
     private final PostgresUploadStore database;
+    private final MemberQuotaService quota;
     private final Map<String, UploadResponse> tasks = new TreeMap<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private boolean active;
@@ -35,12 +36,20 @@ public class UploadService {
     }
 
     /** 加载历史状态，数据库模式下保留旧元数据文件并导入其任务。 */
+    public UploadService(String directory, PaperTracePythonClient client, ObjectMapper mapper,
+                         @Nullable PostgresUploadStore database) throws IOException {
+        this(directory, client, mapper, database, null);
+    }
+
+    /** 接入数据库模式的成员额度并恢复原有上传记录。 */
     @Autowired
     public UploadService(@Value("${papertrace.library-dir:}") String directory, PaperTracePythonClient client,
-                         ObjectMapper mapper, @Nullable PostgresUploadStore database) throws IOException {
+                         ObjectMapper mapper, @Nullable PostgresUploadStore database,
+                         @Nullable MemberQuotaService quota) throws IOException {
         this.client = client;
         this.mapper = mapper;
         this.database = database;
+        this.quota = quota;
         if (database != null && directory.isBlank()) throw new IllegalStateException("数据库模式需要配置论文库目录");
         if (directory.isBlank()) { root = null; return; }
         Path configured = Path.of(directory);
@@ -107,12 +116,13 @@ public class UploadService {
             if (active) throw new UploadException("import_busy", 409);
             Path folder = root.resolve(id);
             if (Files.exists(folder)) throw new UploadException("upload_conflict", 409);
+            if (quota != null) quota.consume(member, MemberQuotaService.Operation.UPLOAD);
             var task = new UploadResponse(id, name, "queued", null, 0);
             register(task, folder, bytes, member);
             active = true;
             executor.submit(() -> process(id));
             return task;
-        } catch (UploadException error) { throw error;
+        } catch (UploadException | MemberQuotaService.QuotaException error) { throw error;
         } catch (DataAccessException error) { throw new UploadException("upload_storage_failed", 503);
         } catch (Exception error) { throw new UploadException("upload_storage_failed", 500); }
     }

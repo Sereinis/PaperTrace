@@ -36,7 +36,8 @@ async function boot(options = {}) {
   const answerPanel = new Element(), body = new Element();
   const documents = options.documents ?? [{documentId: 'a', chunkCount: 1}];
   const context = {
-    document: {getElementById: element, createElement: tag => new Element(tag),
+    document: {getElementById: id => id === 'member-quota' && !options.quota ? null : element(id),
+      createElement: tag => new Element(tag),
       querySelector: selector => selector === 'meta[name="csrf-token"]'
         ? (options.csrfToken ? {content: options.csrfToken} : null) : answerPanel, body},
     window: {location: {replace: url => navigations.push(url)}},
@@ -54,6 +55,7 @@ async function boot(options = {}) {
     setTimeout: callback => setImmediate(callback),
     fetch: async (url, request) => {
       allCalls.push({url, request});
+      if (url === '/api/member-quota') return {ok: true, json: async () => options.quota()};
       if (url === '/api/reports') {
         if (options.reportsError) throw new Error('secret');
         if (options.reportsDisabled) return {ok: false, json: async () => ({code: 'reports_disabled'})};
@@ -92,6 +94,22 @@ test('会话令牌与 DeepSeek 密钥同时发送，会话过期后回到登录�
   assert.equal(request.headers['X-DeepSeek-Api-Key'], 'test-deepseek');
   assert.ok(app.allCalls.filter(({request}) => request.method !== 'POST').every(({request}) => !request.headers));
   assert.deepEqual(app.navigations, ['/login']);
+});
+
+test('成员查看剩余次数，超额时显示重置时间并重新读取额度', async () => {
+  let remaining = 1;
+  const app = await boot({quota: () => ({
+    question: {limit: 10, remaining}, report: {limit: 1, remaining: 1}, upload: {limit: 2, remaining: 2}
+  }), respond: async () => {
+    remaining = 0;
+    return {status: 429, ok: false, json: async () => ({code: 'member_quota_exceeded'})};
+  }});
+  assert.match(app.element('member-quota').textContent, /问答 1\/10/);
+  await app.send();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(app.element('request-state').textContent, /北京时间零点重置/);
+  assert.match(app.element('member-quota').textContent, /问答 0\/10/);
+  assert.equal(app.allCalls.filter(({url}) => url === '/api/member-quota').length, 2);
 });
 
 /** 构造与Java投影一致的回答，允许逐字段覆盖。 */

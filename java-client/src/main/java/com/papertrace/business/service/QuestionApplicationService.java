@@ -12,6 +12,8 @@ import com.papertrace.internal.PaperTracePythonClient.PythonResponseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /** 编排 Java 业务请求与 Python 证据问答服务之间的调用。 */
@@ -19,11 +21,20 @@ import org.springframework.stereotype.Service;
 public class QuestionApplicationService {
     private final PaperTracePythonClient pythonClient;
     private final ObjectMapper objectMapper;
+    private final MemberQuotaService quota;
 
     /** 注入内部客户端和 JSON 解析器。 */
     public QuestionApplicationService(PaperTracePythonClient pythonClient, ObjectMapper objectMapper) {
+        this(pythonClient, objectMapper, null);
+    }
+
+    /** 接入数据库模式的成员额度。 */
+    @Autowired
+    public QuestionApplicationService(PaperTracePythonClient pythonClient, ObjectMapper objectMapper,
+                                      @Nullable MemberQuotaService quota) {
         this.pythonClient = pythonClient;
         this.objectMapper = objectMapper;
+        this.quota = quota;
     }
 
     /** 调用 Python 服务并解析为业务层外壳，拒绝畸形成功响应。 */
@@ -37,6 +48,7 @@ public class QuestionApplicationService {
         if (documentId != null && !WorkspaceIdentity.canReadDocument(documentId, member)) {
             throw new QuestionServiceException("document_not_found", 404, null, null);
         }
+        if (quota != null) quota.consume(member, MemberQuotaService.Operation.QUESTION);
         try {
             var response = member == null
                     ? (apiKey == null ? pythonClient.ask(query, documentId) : pythonClient.ask(query, documentId, apiKey))

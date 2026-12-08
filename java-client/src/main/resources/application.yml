@@ -29,6 +29,10 @@ papertrace:
     login-account-limit: ${PAPERTRACE_LOGIN_ACCOUNT_LIMIT:5}
     login-source-limit: ${PAPERTRACE_LOGIN_SOURCE_LIMIT:30}
     login-window-seconds: ${PAPERTRACE_LOGIN_WINDOW_SECONDS:60}
+  quota:
+    questions: ${PAPERTRACE_MEMBER_DAILY_QUESTIONS:10}
+    reports: ${PAPERTRACE_MEMBER_DAILY_REPORTS:1}
+    uploads: ${PAPERTRACE_MEMBER_DAILY_UPLOADS:2}
   db:
     enabled: ${PAPERTRACE_DB_ENABLED:false}
     url: ${PAPERTRACE_DB_URL:}

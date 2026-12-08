@@ -11,6 +11,7 @@
   const generationSource = byId("generation-source"), generationKey = byId("generation-key");
   const generationState = byId("generation-state"), generationFields = byId("generation-key-fields");
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+  const memberQuota = byId("member-quota");
   const uploadIdentity = /^pdf_[0-9a-f]{64}(?:_[0-9a-f]{32})?$/;
   let exportableReport = null;
   const reportFields = ["research_question", "datasets", "model", "baselines", "training_settings", "evaluation_metrics", "results"];
@@ -19,13 +20,16 @@
     generation_auth_failed: "DeepSeek 密钥无效或无访问权限，请检查所用密钥",
     generation_balance_insufficient: "DeepSeek 账户余额不足，请充值或更换密钥",
     generation_rate_limited: "DeepSeek 请求频率受限，请稍后手动重试"};
-  const reportErrors = {...credentialErrors, interrupted: "服务重启，任务已中断", field_failed: "字段生成或复核失败", report_failed: "报告执行或保存失败",
+  const quotaErrors = {member_quota_exceeded: "今日额度已用完，北京时间零点重置",
+    member_quota_unavailable: "暂时无法确认成员额度，请稍后重试"};
+  const reportErrors = {...credentialErrors, ...quotaErrors, interrupted: "服务重启，任务已中断", field_failed: "字段生成或复核失败", report_failed: "报告执行或保存失败",
     reports_disabled: "未配置报告任务目录", service_busy: "已有问答或报告正在执行", request_conflict: "任务身份冲突",
     report_limit: "已达到50份任务上限，请由维护者归档后重启", invalid_input: "报告输入无效", invalid_request: "报告输入无效",
     document_not_found: "论文不存在", internal_service_unavailable: "报告服务不可用，请检查Python服务"};
   let reportReading = false, reportsAvailable = true;
   let busy = false, uploadBusy = false, reportBusy = false;
   const uploadErrors = {
+    ...quotaErrors,
     uploads_disabled: "未配置本地论文库", invalid_upload: "PDF 无效或超过 10MB",
     encrypted_pdf: "暂不支持加密 PDF", page_limit: "PDF 页数超过 60 页",
     text_limit: "提取文本超过限制", chunk_limit: "分块超过 300 块",
@@ -34,7 +38,7 @@
     import_already_attempted: "任务已尝试，不会自动续跑", import_busy: "已有论文正在处理",
     upload_conflict: "文件目录已存在，需要人工检查", upload_storage_failed: "文件保存失败"
   };
-  const errors = {...credentialErrors,
+  const errors = {...credentialErrors, ...quotaErrors,
     invalid_request: "请求字段无效，请检查问题和论文。", invalid_input: "请求输入不符合约定。",
     invalid_json: "请求格式无效。", invalid_content_length: "请求长度无效。",
     document_not_found: "这篇论文已不在服务中，请刷新论文列表。",
@@ -59,6 +63,24 @@
       throw new Error("登录会话已失效");
     }
     return response;
+  }
+  /** 刷新当前成员的剩余次数，忽略过时的异步响应。 */
+  let quotaRead = 0;
+  async function loadMemberQuota() {
+    if (!memberQuota) return;
+    const read = ++quotaRead;
+    try {
+      const response = await apiFetch("/api/member-quota", {cache: "no-store"});
+      if (!response.ok) throw new Error();
+      const quota = await response.json();
+      const entries = [["问答", quota.question], ["报告", quota.report], ["PDF 处理", quota.upload]];
+      if (entries.some(([, item]) => !Number.isSafeInteger(item?.remaining)
+          || !Number.isSafeInteger(item.limit) || item.remaining < 0 || item.remaining > item.limit)) throw new Error();
+      if (read === quotaRead) memberQuota.textContent = "今日剩余 · " +
+        entries.map(([label, item]) => `${label} ${item.remaining}/${item.limit}`).join(" · ") + " · 北京时间零点重置";
+    } catch {
+      if (read === quotaRead) memberQuota.textContent = "每日额度暂时无法读取，刷新页面可重试。";
+    }
   }
   /** 只在提交问答或报告时读取当前输入，不保存至浏览器存储或GET请求。 */
   function generationHeaders() {
@@ -291,6 +313,11 @@
         body: JSON.stringify({requestId: id, documentId: select.value, experimentScope: byId("report-scope").value.trim(), resultTarget: target})});
       const data = await response.json();
       if (!response.ok) {
+        if (quotaErrors[data?.code]) {
+          reportState.textContent = quotaErrors[data.code];
+          reportBusy = false;
+          return;
+        }
         reportState.textContent = `${reportErrors[data?.code] || "报告提交未确认"}；不会自动重试。请刷新报告状态。`;
         reportBusy = true; return;
       }
@@ -298,7 +325,7 @@
       if (data.requestId !== id || data.documentId !== select.value || data.experimentScope !== byId("report-scope").value.trim()) throw new Error();
       renderReport(data); await loadReports(id);
     } catch { reportState.textContent = "提交状态未知，任务可能已启动或计费；不会自动重试，请刷新报告状态。"; reportBusy = true; }
-    finally { setBusy(busy); }
+    finally { setBusy(busy); loadMemberQuota(); }
   }
   /** 只读取元数据；空目录和网络失败保留禁用态，不自动重试。 */
   async function loadDocuments(preferred) {
@@ -377,7 +404,7 @@
       if (!data || !uploadIdentity.test(data.documentId)) throw new Error();
       await observeUploads(data.documentId);
     } catch { uploadState.textContent = "上传或状态读取失败，不会自动重试；上游可能仍在处理或已计费。请稍后刷新页面查看。"; }
-    finally { uploadBusy = false; setBusy(busy); }
+    finally { uploadBusy = false; setBusy(busy); loadMemberQuota(); }
   }
   /** 在渲染前检查最小结果契约，避免将异常状态解释为完整回答。 */
   function validate(answer, sent, report = false) {
@@ -448,7 +475,8 @@
       if (!response.ok) {
         badge.textContent = "未完成";
         badge.dataset.status = "error";
-        state.textContent = `${errors[data.code] || "服务返回未识别的错误，本次不展示答案。"} 不会自动重试；已发送请求可能计费。`;
+        state.textContent = quotaErrors[data.code] ||
+          `${errors[data.code] || "服务返回未识别的错误，本次不展示答案。"} 不会自动重试；已发送请求可能计费。`;
         showUsage(data.usage);
         return;
       }
@@ -460,7 +488,7 @@
       badge.dataset.status = "error";
       state.textContent = "网络中断或响应结构无效，未展示答案。不会自动重试；上游可能仍在执行或已计费。";
       showUsage(null);
-    } finally { setBusy(false); }
+    } finally { setBusy(false); loadMemberQuota(); }
   });
   refresh.addEventListener("click", () => loadDocuments());
   upload.addEventListener("click", submitUpload);
@@ -476,6 +504,7 @@
   generationKey.value = "";
   generationSource.value = "server";
   updateGenerationSource();
+  loadMemberQuota();
   loadDocuments();
   observeUploads().catch(() => {
     uploadBusy = false; setBusy(busy);

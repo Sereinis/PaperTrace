@@ -8,7 +8,7 @@
   <meta th:if="${authEnabled}" name="csrf-token" th:content="${_csrf.token}">
   <title>PaperTrace · 论文证据问答</title>
   <link rel="stylesheet" href="/app.css?v=20261207-workspaces-1">
-  <script src="/app.js?v=20261207-workspaces-1" defer></script>
+  <script src="/app.js?v=20261208-member-quota-1" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,7 @@
   </header>
   <main>
     <section class="intro"><p class="eyebrow">READ · ASK · TRACE</p><h1>让回答有据可查。</h1><p>在已加载的论文中提问，沿着原文引用回到证据。</p></section>
+    <p th:if="${hasMemberQuota}" id="member-quota" class="hint" role="status">正在读取每日额度…</p>
     <section class="panel generation-config" aria-labelledby="generation-title">
       <h2 id="generation-title">生成模型配置</h2>
       <label for="generation-source">DeepSeek 官方 API</label>

@@ -21,6 +21,8 @@ import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -71,7 +73,7 @@ class PostgresStorageTest {
         assertThat(admins.find()).contains(stored);
         assertThat(rest.getForEntity("/api/uploads", String.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(jdbc.sql("SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank")
-                .query(String.class).list()).containsExactly("1", "2");
+                .query(String.class).list()).containsExactly("1", "2", "3");
 
         var loginUrl = URI.create("http://127.0.0.1:" + port + "/login");
         try (var browser = HttpClient.newBuilder().cookieHandler(new CookieManager()).build()) {
@@ -215,6 +217,125 @@ class PostgresStorageTest {
             var invalidHistory = get(alice, "/api/reports");
             assertThat(invalidHistory.statusCode()).isEqualTo(502);
             assertThat(invalidHistory.body()).doesNotContain(idB);
+        }
+    }
+
+    /** 通过正常 HTTP 入口验证成员额度、并发扣次和报告重放。 */
+    @Test void enforcesMemberQuotasBeforeDispatch() throws Exception {
+        String password = "quota-integration-password-123";
+        var mapper = new ObjectMapper();
+        try (var admin = browser(); var alice = browser(); var bob = browser()) {
+            login(admin, "owner", "database-login-fixture-123");
+            var form = get(admin, "/members");
+            for (String name : new String[]{"quota-alice", "quota-bob"}) {
+                assertThat(post(admin, "/members", "application/x-www-form-urlencoded",
+                        encodeForm(Map.of("username", name, "password", password, "_csrf", csrf(form.body()))),
+                        null).headers().firstValue("location")).contains("/members?created");
+            }
+            login(alice, "quota-alice", password);
+            login(bob, "quota-bob", password);
+            var alicePage = get(alice, "/").body();
+            assertThat(alicePage).contains("id=\"member-quota\"");
+            assertThat(get(admin, "/").body()).doesNotContain("id=\"member-quota\"");
+            assertThat(get(admin, "/api/member-quota").statusCode()).isEqualTo(204);
+            String token = csrf(alicePage);
+            UUID member = memberId("quota-alice");
+            var initial = mapper.readTree(get(alice, "/api/member-quota").body());
+            assertThat(initial.at("/question/remaining").asInt()).isEqualTo(10);
+            assertThat(initial.at("/report/remaining").asInt()).isEqualTo(1);
+            assertThat(initial.at("/upload/remaining").asInt()).isEqualTo(2);
+            var reset = java.time.OffsetDateTime.parse(initial.path("resetsAt").asText());
+            assertThat(reset.getOffset()).isEqualTo(java.time.ZoneOffset.ofHours(8));
+            assertThat(reset.toLocalTime()).isEqualTo(java.time.LocalTime.MIDNIGHT);
+
+            when(upstream.importDocument(anyString())).thenAnswer(invocation -> """
+                    {"ok":true,"service_version":"papertrace-internal-question-v1",
+                     "document":{"document_id":"%s","chunk_count":1}}
+                    """.formatted(invocation.getArgument(0).toString()));
+            String multipart = """
+                    --quota-test
+                    Content-Disposition: form-data; name="file"; filename="quota.pdf"
+                    Content-Type: application/pdf
+
+                    %%PDF-quota-%s
+                    --quota-test--
+                    """.replace("\n", "\r\n");
+            String multipartType = "multipart/form-data; boundary=quota-test";
+            var first = post(alice, "/api/uploads", multipartType, multipart.formatted("first"), token);
+            assertThat(first.statusCode()).isEqualTo(202);
+            String document = mapper.readTree(first.body()).path("documentId").asText();
+            awaitReady(document);
+            var second = post(alice, "/api/uploads", multipartType, multipart.formatted("second"), token);
+            assertThat(second.statusCode()).isEqualTo(202);
+            String secondDocument = mapper.readTree(second.body()).path("documentId").asText();
+            awaitReady(secondDocument);
+            var excessUpload = post(alice, "/api/uploads", multipartType, multipart.formatted("third"), token);
+            assertThat(excessUpload.statusCode()).isEqualTo(429);
+            assertThat(excessUpload.body()).contains("member_quota_exceeded");
+            assertThat(post(alice, "/api/uploads", multipartType, multipart.formatted("first"), token).statusCode())
+                    .isEqualTo(202);
+            verify(upstream, times(2)).importDocument(anyString());
+
+            when(upstream.ask(eq("fixture"), eq(document), isNull(), eq(member))).thenThrow(new java.io.IOException());
+            String question = mapper.writeValueAsString(Map.of("query", "fixture", "documentId", document));
+            try (var workers = Executors.newFixedThreadPool(6)) {
+                var attempts = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+                for (int i = 0; i < 12; i++) attempts.add(workers.submit(() ->
+                        post(alice, "/api/questions", "application/json", question, token).statusCode()));
+                var statuses = new java.util.ArrayList<Integer>();
+                for (var attempt : attempts) statuses.add(attempt.get(20, TimeUnit.SECONDS));
+                assertThat(statuses).containsOnly(502, 429);
+                assertThat(statuses.stream().filter(status -> status == 429).count()).isEqualTo(2);
+            }
+            verify(upstream, times(10)).ask("fixture", document, null, member);
+
+            var saved = new ConcurrentHashMap<String, com.fasterxml.jackson.databind.JsonNode>();
+            when(upstream.reports(isNull(), isNull(), eq(member))).thenAnswer(invocation -> {
+                var response = mapper.createObjectNode().put("ok", true)
+                        .put("service_version", "papertrace-internal-question-v1");
+                var tasks = response.putArray("tasks");
+                saved.values().forEach(tasks::add);
+                return response.toString();
+            });
+            when(upstream.reports(anyString(), isNull(), eq(member))).thenAnswer(invocation -> {
+                var request = mapper.readTree(invocation.getArgument(0, String.class));
+                var response = mapper.createObjectNode().put("ok", true)
+                        .put("service_version", "papertrace-internal-question-v1");
+                var task = response.putObject("task");
+                task.set("request", request);
+                task.put("status", "queued").put("completed_fields", 0).putNull("current_field")
+                        .putNull("error_code").putNull("generation").putNull("result");
+                saved.put(request.path("request_id").asText(), task);
+                return response.toString();
+            });
+            String reportBody = """
+                    {"requestId":"%s","documentId":"%s","experimentScope":"offline quota fixture",
+                     "resultTarget":{"model":"M","task":"T","dataset":"D","split":"test",
+                                     "modelType":"single","requiredConditions":[]}}
+                    """;
+            String report = reportBody.formatted(UUID.randomUUID(), document);
+            assertThat(post(alice, "/api/reports", "application/json", report, token).statusCode()).isEqualTo(202);
+            assertThat(post(alice, "/api/reports", "application/json", report, token).statusCode()).isEqualTo(202);
+            assertThat(post(alice, "/api/reports", "application/json", report.replace("offline quota", "changed"), token)
+                    .statusCode()).isEqualTo(409);
+            var excess = post(alice, "/api/reports", "application/json", reportBody.formatted(UUID.randomUUID(), document), token);
+            assertThat(excess.statusCode()).isEqualTo(429);
+            verify(upstream, times(1)).reports(anyString(), isNull(), eq(member));
+            assertThat(get(alice, "/api/reports").statusCode()).isEqualTo(200);
+
+            var used = mapper.readTree(get(alice, "/api/member-quota").body());
+            assertThat(used.at("/question/remaining").asInt()).isZero();
+            assertThat(used.at("/report/remaining").asInt()).isZero();
+            assertThat(used.at("/upload/remaining").asInt()).isZero();
+            assertThat(mapper.readTree(get(bob, "/api/member-quota").body())).isEqualTo(initial);
+            assertThat(jdbc.sql("SELECT count(*) FROM member_quota_use WHERE member_id = ?")
+                    .param(member).query(Long.class).single()).isEqualTo(13);
+
+            jdbc.sql("UPDATE member_quota_use SET quota_day = quota_day - 1 WHERE member_id = ?")
+                    .param(member).update();
+            assertThat(post(alice, "/api/reports", "application/json", report, token).statusCode()).isEqualTo(202);
+            assertThat(mapper.readTree(get(alice, "/api/member-quota").body())).isEqualTo(initial);
+            verify(upstream, times(1)).reports(anyString(), isNull(), eq(member));
         }
     }
 

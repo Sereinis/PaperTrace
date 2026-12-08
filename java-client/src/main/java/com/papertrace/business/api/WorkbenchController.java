@@ -1,5 +1,6 @@
 package com.papertrace.business.api;
 
+import com.papertrace.business.config.WorkspaceIdentity;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Controller;
@@ -25,6 +26,7 @@ public class WorkbenchController {
     public String index(Model model, HttpServletRequest request) {
         model.addAttribute("authEnabled", authEnabled);
         model.addAttribute("canManageMembers", databaseEnabled && request.isUserInRole("ADMIN"));
+        model.addAttribute("hasMemberQuota", databaseEnabled && WorkspaceIdentity.memberId() != null);
         return "index";
     }
 
