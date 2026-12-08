@@ -24,6 +24,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 /** 在私有模式下以单管理员会话保护工作台及其业务接口。 */
@@ -37,7 +38,11 @@ public class AdminSecurityConfig {
             ObjectProvider<PostgresMemberStore> memberStores,
             @Value("${papertrace.auth.enabled}") boolean enabled,
             @Value("${papertrace.auth.username}") String username,
-            @Value("${papertrace.auth.password}") String password) throws Exception {
+            @Value("${papertrace.auth.password}") String password,
+            @Value("${papertrace.auth.login-proxy-host}") String loginProxy,
+            @Value("${papertrace.auth.login-account-limit}") int accountLimit,
+            @Value("${papertrace.auth.login-source-limit}") int sourceLimit,
+            @Value("${papertrace.auth.login-window-seconds}") int windowSeconds) throws Exception {
         if (!enabled) {
             return http.authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                     .csrf(AbstractHttpConfigurer::disable)
@@ -49,6 +54,8 @@ public class AdminSecurityConfig {
         var loginPage = new LoginUrlAuthenticationEntryPoint("/login");
         loginPage.setFavorRelativeUris(true);
         http.authenticationProvider(authProvider(username, password, adminStores.getIfAvailable(), memberStores.getIfAvailable()))
+                .addFilterBefore(new LoginRateLimitFilter(loginProxy, accountLimit, sourceLimit, windowSeconds,
+                        System::nanoTime), UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/login", "/app.css", "/healthz").permitAll()

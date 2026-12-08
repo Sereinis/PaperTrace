@@ -46,3 +46,5 @@ docker compose --env-file deploy/.env.private up -d --no-build --pull never --wa
 私有模式保留一个管理员。启用 PostgreSQL 后，管理员可以创建受邀成员，每个账号只访问自己的论文、上传状态与报告。远程试用时应在 Compose 回环端口前配置 HTTPS 入口，并限制登录频率。[成员工作台](member-workspaces.md)
 
 如需在数据库保存管理员账号和上传任务，按[PostgreSQL 启用说明](postgres.md)启动。
+
+通过浏览器验证本机 HTTPS 和 Secure Cookie，见[本机 HTTPS 试用](local-https.md)。

@@ -1,0 +1,33 @@
+services:
+  python:
+    ports: !reset []
+  java:
+    environment:
+      PAPERTRACE_AUTH_ENABLED: "true"
+      PAPERTRACE_SESSION_COOKIE_SECURE: "true"
+      PAPERTRACE_LOGIN_PROXY_HOST: caddy
+  caddy:
+    image: caddy:2-alpine
+    init: true
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      java:
+        condition: service_healthy
+    networks: [default]
+    ports:
+      - "127.0.0.1:18443:18443"
+    tmpfs:
+      - /config:rw,noexec,nosuid,size=8m
+    volumes:
+      - type: bind
+        source: ./deploy/Caddyfile.local
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - caddy_local_data:/data
+volumes:
+  caddy_local_data:

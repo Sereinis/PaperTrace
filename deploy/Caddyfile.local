@@ -1,0 +1,12 @@
+{
+	auto_https disable_redirects
+	skip_install_trust
+	admin off
+}
+
+https://localhost:18443 {
+	tls internal
+	reverse_proxy python:8080 {
+		header_up X-PaperTrace-Login-Source {http.request.remote.host}
+	}
+}
