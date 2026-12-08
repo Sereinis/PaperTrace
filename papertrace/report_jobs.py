@@ -10,7 +10,8 @@ from papertrace.embedding_cache import atomic_write_json
 from papertrace.experiment_report import build_experiment_report, ReportError, _FIELD_BY_ID
 from papertrace.generation import safe_usage
 from papertrace.internal_service import (ServiceError, _strict_object, _reject_constant,
-                                        validate_api_key, generation_error_code, GENERATION_ERRORS)
+                                        validate_api_key, generation_error_code, GENERATION_ERRORS,
+                                        workspace_owns_document)
 from papertrace.result_graph import validate_target
 
 FIELDS = tuple(_FIELD_BY_ID)
@@ -127,9 +128,12 @@ def _validate_answer(answer, document):
 class ReportJobs:
     """同一服务仅一个问答/报告执行；最多保留50个本地任务。"""
 
-    def __init__(self, service, root, *, builder=build_experiment_report):
+    def __init__(self, service, root, *, builder=build_experiment_report, member=None):
         """恢复已保存任务，未完成任务标为中断，不自动继续或重试。"""
         self.service, self.root, self.builder = service, Path(root).resolve(), builder
+        if member is not None and not re.fullmatch(r"[0-9a-f]{32}", member):
+            raise ValueError("成员身份无效")
+        self.member = member
         self.root.mkdir(parents=True, exist_ok=True)
         self._guard, self._tasks = threading.Lock(), {}
         self._thread = None
@@ -152,7 +156,8 @@ class ReportJobs:
                                                       "error_code", "generation", "result"}:
             raise ValueError("报告任务无效")
         payload = _request(task["request"])
-        if (payload["request_id"] != identity or task["status"] not in {"queued", "processing", "ready", "failed"}
+        if (payload["request_id"] != identity or not workspace_owns_document(payload["document_id"], self.member)
+                or task["status"] not in {"queued", "processing", "ready", "failed"}
                 or type(task["completed_fields"]) is not int or not 0 <= task["completed_fields"] <= 7
                 or task["current_field"] not in (*FIELDS, None)
                 or task["error_code"] not in (None, "interrupted", "field_failed", "report_failed",
@@ -191,6 +196,8 @@ class ReportJobs:
         """先持久化幂等请求再创建后台任务，同一请求身份不会重复计费。"""
         payload = _request(payload)
         validate_api_key(api_key)
+        if not workspace_owns_document(payload["document_id"], self.member):
+            raise ServiceError("document_not_found")
         identity = payload["request_id"]
         with self._guard:
             if identity in self._tasks:

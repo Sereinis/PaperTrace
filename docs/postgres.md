@@ -1,6 +1,6 @@
 # PostgreSQL 存储
 
-数据库模式将单管理员账号和上传任务状态交给 PostgreSQL。Java 启动时用 Flyway 建表，从论文卷导入原有 `task.json`，再从数据库读取任务状态。PDF、分块、向量和报告仍放在论文卷。此模式使用一个 Java 实例处理任务，管理员共享现有论文库。
+数据库模式用 PostgreSQL 保存管理员、成员账号和按账号划分的上传任务状态。Java 启动时通过 Flyway 执行数据库迁移，原有 `task.json` 导入管理员空间。PDF、分块、向量和报告保存在论文卷中。此模式使用一组 Java/Python 进程处理任务。[成员工作台](member-workspaces.md)
 
 首次启动时，Java 使用 `PAPERTRACE_ADMIN_USERNAME` 与 `PAPERTRACE_ADMIN_PASSWORD` 创建管理员并保存 BCrypt 散列。数据库已有账号时，登录使用已保存的账号。修改环境文件中的管理员用户名或密码只影响空库初始化。数据库密码用于 PostgreSQL 连接，与登录密码分别设置。
 
@@ -8,14 +8,14 @@
 
 先按[私有登录说明](private-login.md)准备 `deploy/.env.private`，保留已有配置并添加 `PAPERTRACE_DB_PASSWORD`，填入独立的随机密码。PostgreSQL 通过容器内部网络连接，使用项目专属的 `postgres_data` 卷。数据库服务基于 `pgvector/pgvector:pg17` 镜像提供 PostgreSQL 17，这一阶段只使用普通关系表。
 
-在项目根目录构建数据库版 Java 镜像。若当前环境访问 Docker Hub 较慢，可在构建成功后使用本机已存在的 Python 和 PostgreSQL 镜像。缺少 PostgreSQL 镜像时，先执行 `docker pull pgvector/pgvector:pg17`。
+在项目根目录构建同一版本的 Java 和 Python 镜像。缺少 PostgreSQL 镜像时，先执行 `docker pull pgvector/pgvector:pg17`。
 
 ```powershell
 docker compose --env-file deploy/.env.private -f compose.yaml -f compose.postgres.yaml config --quiet
-docker compose --env-file deploy/.env.private -f compose.yaml -f compose.postgres.yaml build java
+docker compose --env-file deploy/.env.private -f compose.yaml -f compose.postgres.yaml build java python
 ```
 
-如果本机的 `papertrace-local-java:latest` 已经是验证过的数据库版镜像，可跳过 `build java`。
+本机已有当前版本的两个镜像时，可跳过构建。
 
 等现有上传和报告任务结束，再切换运行模式。`down` 保留卷。
 

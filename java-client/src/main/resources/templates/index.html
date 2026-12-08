@@ -7,13 +7,14 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta th:if="${authEnabled}" name="csrf-token" th:content="${_csrf.token}">
   <title>PaperTrace · 论文证据问答</title>
-  <link rel="stylesheet" href="/app.css?v=20261204-login-1">
-  <script src="/app.js?v=20261204-login-1" defer></script>
+  <link rel="stylesheet" href="/app.css?v=20261207-workspaces-1">
+  <script src="/app.js?v=20261207-workspaces-1" defer></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="/">PaperTrace<span>论文证据问答</span></a>
     <span class="local" th:unless="${authEnabled}">本地工作台</span>
+    <a class="local" th:if="${canManageMembers}" href="/members">成员管理</a>
     <form class="logout-form" th:if="${authEnabled}" action="/logout" method="post">
       <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
       <button class="secondary" type="submit">退出登录</button>

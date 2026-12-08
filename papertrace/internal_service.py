@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import copy
+import re
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +19,8 @@ SERVICE_VERSION = "papertrace-internal-question-v1"
 MAX_REQUEST_BYTES = 256 * 1024
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 API_KEY_HEADER = "X-DeepSeek-Api-Key"
+_WORKSPACE_ROUTE = re.compile(r"/v1/workspaces/([0-9a-f]{32})/(documents|question|reports)\Z")
+_MEMBER_DOCUMENT = re.compile(r"pdf_[0-9a-f]{64}_([0-9a-f]{32})\Z")
 GENERATION_ERRORS = {401: "generation_auth_failed", 403: "generation_auth_failed",
                      402: "generation_balance_insufficient", 429: "generation_rate_limited"}
 
@@ -28,6 +31,12 @@ def validate_api_key(value):
                               or any(not 33 <= ord(char) <= 126 for char in value)):
         raise ServiceError("invalid_api_key")
     return value
+
+
+def workspace_owns_document(document_id, member):
+    """根据论文标识划定工作台边界，原有论文归管理员。"""
+    match = _MEMBER_DOCUMENT.fullmatch(document_id)
+    return member == (match.group(1) if match else None)
 
 
 def generation_error_code(code, diagnostics):
@@ -147,6 +156,30 @@ def make_handler(service: QuestionService):
     if not isinstance(service, QuestionService):
         raise ServiceError("service 必须是 QuestionService")
 
+    member_reports = {}
+    reports_guard = threading.Lock()
+
+    def report_jobs(member):
+        """按内部路径选择独立报告目录，目录名只能来自固定格式的工作台标识。"""
+        if member is None or service.reports is None:
+            return service.reports
+        from papertrace.report_jobs import ReportJobs
+
+        with reports_guard:
+            if member not in member_reports:
+                folder = service.reports.root / "members" / member
+                root = service.reports.root
+                if folder.resolve() != folder or not folder.is_relative_to(root):
+                    raise ValueError("成员报告目录无效")
+                member_reports[member] = ReportJobs(service, folder, member=member,
+                                                    builder=service.reports.builder)
+            return member_reports[member]
+
+    def workspace_route(path):
+        """把受限的成员内部路径映射到既有业务入口。"""
+        match = _WORKSPACE_ROUTE.fullmatch(path)
+        return ("/v1/" + match.group(2), match.group(1)) if match else (path, None)
+
     class Handler(BaseHTTPRequestHandler):
         """处理健康检查和单问题问答请求。"""
 
@@ -173,25 +206,33 @@ def make_handler(service: QuestionService):
 
         def do_GET(self):
             """处理健康检查，其余路径返回固定 404。"""
-            if self.path == "/healthz":
+            path, member = workspace_route(self.path)
+            if path == "/healthz":
                 self._send(200, _json_bytes({"ok": True, "service_version": SERVICE_VERSION}))
-            elif self.path == "/v1/documents":
+            elif path == "/v1/documents":
+                documents = [doc for doc in service.documents() if workspace_owns_document(doc["document_id"], member)]
                 self._send(200, _json_bytes({"ok": True, "service_version": SERVICE_VERSION,
-                                            "documents": service.documents()}))
-            elif self.path == "/v1/reports":
-                if service.reports is None:
+                                            "documents": documents}))
+            elif path == "/v1/reports":
+                try:
+                    jobs = report_jobs(member)
+                except (OSError, ValueError, TypeError, RecursionError):
+                    self._send(*_error("internal_error", "报告历史暂不可用", 500))
+                    return
+                if jobs is None:
                     self._send(*_error("reports_disabled", "未配置报告任务目录", 503))
                 else:
                     self._send(200, _json_bytes({"ok": True, "service_version": SERVICE_VERSION,
-                                                "tasks": service.reports.list()}))
+                                                "tasks": jobs.list()}))
             else:
                 self._send(*_error("not_found", "路径不存在", 404))
 
         def do_POST(self):
             """解析问答或导入JSON请求，拒绝客户端路径及额外字段。"""
-            importing = self.path == "/v1/import"
-            reporting = self.path == "/v1/reports"
-            if self.path not in {"/v1/question", "/v1/import", "/v1/reports"}:
+            path, member = workspace_route(self.path)
+            importing = path == "/v1/import"
+            reporting = path == "/v1/reports"
+            if path not in {"/v1/question", "/v1/import", "/v1/reports"}:
                 self._send(*_error("not_found", "路径不存在", 404))
                 return
             if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
@@ -241,11 +282,14 @@ def make_handler(service: QuestionService):
                 api_key = validate_api_key(keys[0] if keys else None)
                 if importing and keys:
                     raise ServiceError("invalid_api_key")
+                if not importing and not workspace_owns_document(payload["document_id"], member):
+                    raise ServiceError("document_not_found")
                 if reporting:
-                    if service.reports is None:
+                    jobs = report_jobs(member)
+                    if jobs is None:
                         self._send(*_error("reports_disabled", "未配置报告任务目录", 503))
                         return
-                    task = service.reports.submit(payload, api_key=api_key)
+                    task = jobs.submit(payload, api_key=api_key)
                     self._send(202, _json_bytes({"ok": True, "service_version": SERVICE_VERSION, "task": task}))
                     return
                 if importing:

@@ -2,6 +2,7 @@ package com.papertrace.business.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.papertrace.business.api.UploadResponse;
+import com.papertrace.business.config.WorkspaceIdentity;
 import com.papertrace.business.storage.PostgresUploadStore;
 import com.papertrace.internal.PaperTracePythonClient;
 import jakarta.annotation.PreDestroy;
@@ -17,7 +18,7 @@ import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 单用户本地上传任务：先原子保存，再执行一次导入，不自动重试。 */
+/** 上传任务按工作台持久化，保存成功后执行一次导入。 */
 @Service
 public class UploadService {
     private final Path root;
@@ -49,9 +50,11 @@ public class UploadService {
         var legacyTasks = new ArrayList<UploadResponse>();
         try (var folders = Files.newDirectoryStream(root, "pdf_*")) {
             for (Path folder : folders) {
-                if (!folder.getFileName().toString().matches("pdf_[0-9a-f]{64}") || Files.isSymbolicLink(folder)
+                String id = folder.getFileName().toString();
+                if (!id.matches("pdf_[0-9a-f]{64}(_[0-9a-f]{32})?") || Files.isSymbolicLink(folder)
                         || !folder.toRealPath().getParent().equals(root))
                     throw new IOException("论文库身份无效");
+                if (id.length() == 101) continue;
                 Path metadata = folder.resolve("task.json");
                 if (!Files.exists(metadata)) continue;
                 if (Files.isSymbolicLink(metadata)) throw new IOException("任务不可为符号链接");
@@ -76,7 +79,7 @@ public class UploadService {
     /** 返回安全状态副本，任务失败不隐藏，未启用时返回空列表。 */
     public synchronized List<UploadResponse> list() {
         if (database == null) return List.copyOf(tasks.values());
-        try { return database.list(); }
+        try { return database.list(WorkspaceIdentity.memberId()); }
         catch (DataAccessException error) { throw new UploadException("upload_storage_failed", 503); }
     }
 
@@ -96,14 +99,16 @@ public class UploadService {
             if (bytes.length < 5 || bytes.length > 10 * 1024 * 1024
                     || !new String(bytes, 0, 5, java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-"))
                 throw new UploadException("invalid_upload", 400);
-            String id = "pdf_" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            var member = WorkspaceIdentity.memberId();
+            String id = "pdf_" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+                    + (member == null ? "" : WorkspaceIdentity.suffix(member));
             var existing = find(id);
             if (existing.isPresent()) return existing.get();
             if (active) throw new UploadException("import_busy", 409);
             Path folder = root.resolve(id);
             if (Files.exists(folder)) throw new UploadException("upload_conflict", 409);
             var task = new UploadResponse(id, name, "queued", null, 0);
-            register(task, folder, bytes);
+            register(task, folder, bytes, member);
             active = true;
             executor.submit(() -> process(id));
             return task;
@@ -113,8 +118,8 @@ public class UploadService {
     }
 
     /** 先登记数据库任务，确保保存中断时能恢复状态且不执行导入。 */
-    private void register(UploadResponse task, Path folder, byte[] bytes) throws IOException {
-        if (database != null) database.create(task);
+    private void register(UploadResponse task, Path folder, byte[] bytes, UUID member) throws IOException {
+        if (database != null) database.create(task, member);
         try {
             Files.createDirectory(folder);
             atomic(folder.resolve("source.pdf"), bytes);

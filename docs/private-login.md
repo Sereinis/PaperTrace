@@ -43,6 +43,6 @@ docker compose --env-file deploy/.env.private up -d --no-build --pull never --wa
 
 用无痕窗口打开首页，应跳转到登录。直接打开 `/api/documents`、`/api/uploads` 或 `/api/reports` 应收到 `401`。登录后能读目录和历史、提交任务和导出已完成的报告。点击右上角「退出登录」后，刷新首页应再次出现登录表单。匿名的 `/healthz` 只返回 Java 探活状态。
 
-私有模式只有一个管理员，论文和报告仍使用同一份文件库。远程试用时应在 Compose 回环端口前配置 HTTPS 入口，并限制登录频率。此版本仍使用本机 Compose 端口。
+私有模式保留一个管理员。启用 PostgreSQL 后，管理员可以创建受邀成员，每个账号只访问自己的论文、上传状态与报告。远程试用时应在 Compose 回环端口前配置 HTTPS 入口，并限制登录频率。[成员工作台](member-workspaces.md)
 
 如需在数据库保存管理员账号和上传任务，按[PostgreSQL 启用说明](postgres.md)启动。

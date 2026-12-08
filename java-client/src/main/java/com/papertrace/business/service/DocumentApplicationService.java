@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.papertrace.business.api.DocumentResponse;
 import com.papertrace.business.api.DocumentResponse.Document;
+import com.papertrace.business.config.WorkspaceIdentity;
 import com.papertrace.business.service.QuestionApplicationService.QuestionServiceException;
 import com.papertrace.internal.PaperTracePythonClient;
 import java.io.IOException;
@@ -28,7 +29,8 @@ public class DocumentApplicationService {
     /** 读取已加载目录；失败不返回缓存旧目录，也不触发模型。 */
     public DocumentResponse list() {
         try {
-            JsonNode root = mapper.readTree(client.documents());
+            var member = WorkspaceIdentity.memberId();
+            JsonNode root = mapper.readTree(member == null ? client.documents() : client.documents(member));
             if (root == null || !root.path("ok").isBoolean() || !root.path("ok").booleanValue()
                     || !root.path("service_version").isTextual()
                     || !root.path("service_version").textValue().equals("papertrace-internal-question-v1")
@@ -44,7 +46,9 @@ public class DocumentApplicationService {
                         || !count.canConvertToLong() || count.longValue() < 1) {
                     throw new IllegalStateException();
                 }
-                documents.add(new Document(id.textValue(), count.longValue()));
+                if (WorkspaceIdentity.canReadDocument(id.textValue(), member)) {
+                    documents.add(new Document(id.textValue(), count.longValue()));
+                }
             }
             return new DocumentResponse(List.copyOf(documents));
         } catch (HttpTimeoutException error) {

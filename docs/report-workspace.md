@@ -58,7 +58,7 @@ Java `POST /api/reports` 返回 HTTP 202，任务未必已完成，请读取 `st
 - `generation` 包含 `generationCalls/unknownUsageCalls/knownUsageSubtotal/totalUsage`。任一调用用量未知时完整总量为 null；已知小计不是完整消费。统计不含向量费用，不是账单。进度更新不逐次保存 token 统计，进程中断或底层存储故障可能丢失执行中的用量。
 - 草稿固定显示 `semanticSupport/scopeMatch/crossFieldConsistency/exhaustiveness = not_verified`。`answered` 只是模型/结构检查自评，引用存在不证明结论正确；此前报告范围污染和漏项尚未全部解决，内容与泛化未验收。
 - 公开响应只包含结论、精确引用、缺失项及安全状态/用量，不公开候选全文、内部复核审计、关系图审计、路径或密钥。引用仍含必要原文，任务文件也保留这些内容，并非匿名数据。
-- 仅供本机单用户、一组 Java/Python 进程共享目录；支持[本地请求级自填生成密钥](user-generation-api.md)，无跨进程锁、鉴权、多租户密钥管理或公网部署保障。目录只应由可信维护者管理，文件校验不是安全签名。
+- 一组 Java/Python 进程使用同一个论文卷。PostgreSQL 模式为每个账号分开保存报告任务和历史，仍共享报告生成的执行锁。[成员工作台](member-workspaces.md) · [自填生成密钥](user-generation-api.md)
 
 ## 本轮验证
 

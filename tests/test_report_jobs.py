@@ -250,6 +250,70 @@ def test_http_post_get_and_disabled(service, tmp_path):
         thread.join(2)
 
 
+def test_member_report_routes_isolate_history_and_idempotency(service, tmp_path):
+    """不同工作台可以使用相同任务编号，且只读取与处理本工作台的论文。"""
+    names = ["a" * 32, "b" * 32]
+    documents = ["pdf_" + "0" * 64 + "_" + member for member in names]
+    service = QuestionService(
+        [{"chunk_id": doc + "_1", "document_id": doc, "page_number": 1, "text": "Alpha."}
+         for doc in documents], KeywordRetriever, service.generator)
+    done = threading.Event()
+
+    def builder(*args, **kwargs):
+        """让合成任务安全失败，以验证历史身份而不访问模型。"""
+        done.set()
+        raise RuntimeError("offline fixture")
+
+    service.reports = ReportJobs(service, tmp_path, builder=builder)
+    server = serve(service, port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    shared = payload()["request_id"]
+
+    def call(path, data=None):
+        """访问真实回环 HTTP 路由并返回固定投影。"""
+        req = Request(f"http://127.0.0.1:{server.server_port}{path}",
+                      data=None if data is None else json.dumps(data).encode(),
+                      headers={"Content-Type": "application/json"})
+        try:
+            with urlopen(req, timeout=3) as response:
+                return response.status, json.load(response)
+        except HTTPError as error:
+            return error.code, json.load(error)
+
+    paths = [f"/v1/workspaces/{member}/reports" for member in names]
+    first = payload() | {"request_id": shared, "document_id": documents[0]}
+    try:
+        assert [row["document_id"] for row in call(f"/v1/workspaces/{names[0]}/documents")[1]["documents"]] == [documents[0]]
+        assert call("/v1/documents")[1]["documents"] == []
+        question = {"query": "offline", "document_id": documents[0]}
+        assert call(f"/v1/workspaces/{names[1]}/question", question)[0] == 404
+        assert call("/v1/question", question)[0] == 404
+        assert call(paths[1], first)[0] == 404
+        assert call("/v1/reports", first)[0] == 404
+        assert call(paths[0], first)[0] == 202
+        assert done.wait(2)
+        # 用同一服务的生成锁等待首次任务完成。
+        assert service._lock.acquire(timeout=2)
+        service._lock.release()
+        assert call(paths[1])[1]["tasks"] == []
+        assert call(paths[1], first | {"document_id": documents[1]})[0] == 202
+        assert service._lock.acquire(timeout=2)
+        service._lock.release()
+        for path, document in zip(paths, documents):
+            tasks = call(path)[1]["tasks"]
+            assert len(tasks) == 1
+            assert tasks[0]["request"]["document_id"] == document
+            assert tasks[0]["request"]["request_id"] == shared
+        assert call("/v1/reports")[1]["tasks"] == []
+        reopened = ReportJobs(service, tmp_path / "members" / names[0], member=names[0])
+        assert len(reopened.list()) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
+
+
 def test_real_report_engine_background_path_uses_fourteen_mock_calls(tmp_path):
     """使用真实七字段引擎、图结果和复核，只模拟模型输出。"""
     class Generator:

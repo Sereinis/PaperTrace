@@ -1,4 +1,4 @@
-"""本地单用户论文库：固定目录导入、原子产物与不联网的重启恢复。"""
+"""本地论文库：固定目录导入、原子产物与不联网的重启恢复。"""
 
 import hashlib
 import json
@@ -13,7 +13,7 @@ from papertrace.embedding_cache import atomic_write_json, embed_chunks
 from papertrace.embeddings import SiliconFlowEmbedder
 from papertrace.parser import extract_pdf_pages
 
-IDENTITY = re.compile(r"pdf_[0-9a-f]{64}\Z")
+IDENTITY = re.compile(r"pdf_[0-9a-f]{64}(?:_[0-9a-f]{32})?\Z")
 MAX_PDF_BYTES = 10 * 1024 * 1024
 
 
@@ -70,16 +70,21 @@ class PaperLibrary:
             if path.is_symlink() or path.resolve().parent != folder or hashlib.sha256(
                     path.read_bytes()).hexdigest() != marker.get("hashes", {}).get(name):
                 raise ImportFailure("library_corrupt")
-        if marker["hashes"]["source.pdf"] != identity[4:]:
+        if marker["hashes"]["source.pdf"] != identity[4:68]:
             raise ImportFailure("library_corrupt")
         service = create_service([folder / "chunks.json"], vectors=folder / "vectors.json",
-                                 query_cache=self.root / "query-cache",
+                                 query_cache=self._cache_dir("query-cache", identity),
                                  offline_query_cache=self.offline_query_cache, **self.options)
         if service.document_ids != {identity}:
             raise ImportFailure("library_corrupt")
         with self._guard:
             self._services[identity] = service
         return len(service.chunks)
+
+    def _cache_dir(self, name, identity):
+        """成员只复用本工作台的向量缓存，旧身份沿用原目录。"""
+        base = self.root / name
+        return base if len(identity) == 68 else base / "members" / identity[69:]
 
     def documents(self):
         """返回可问答文档的新目录副本，不持锁执行模型请求。"""
@@ -116,7 +121,7 @@ class PaperLibrary:
             if pdf.is_symlink() or pdf.resolve().parent != folder or not 5 <= pdf.stat().st_size <= MAX_PDF_BYTES:
                 raise ImportFailure("invalid_upload")
             raw = pdf.read_bytes()
-            if not raw.startswith(b"%PDF-") or hashlib.sha256(raw).hexdigest() != identity[4:]:
+            if not raw.startswith(b"%PDF-") or hashlib.sha256(raw).hexdigest() != identity[4:68]:
                 raise ImportFailure("invalid_upload")
             reader = PdfReader(pdf)
             if reader.is_encrypted:
@@ -155,7 +160,7 @@ class PaperLibrary:
                     atomic_write_json(audit, folder / "processing.json")
                     return self.client.embed(texts)
 
-            vectors = embed_chunks(chunks, self.root / "embedding-cache", batch_size=8,
+            vectors = embed_chunks(chunks, self._cache_dir("embedding-cache", identity), batch_size=8,
                                    embedder_factory=CountedEmbedder)
             atomic_write_json(vectors, folder / "vectors.json")
             marker = {"schema_version": 1, "document_id": identity, "hashes": {

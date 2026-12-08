@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.papertrace.business.api.*;
 import com.papertrace.business.api.ReportResponse.*;
+import com.papertrace.business.config.WorkspaceIdentity;
 import com.papertrace.internal.PaperTracePythonClient;
 import com.papertrace.business.service.QuestionApplicationService.QuestionServiceException;
 import java.util.*;
@@ -30,6 +31,9 @@ public class ReportApplicationService {
 
     /** 密钥仅作为本次提交的请求头，不进入幂等请求或历史结果。 */
     public ReportResponse submit(ReportRequest request, String apiKey) {
+        if (!WorkspaceIdentity.canReadDocument(request.documentId(), WorkspaceIdentity.memberId())) {
+            throw new QuestionServiceException("document_not_found", 404, null, null);
+        }
         try {
             if (new HashSet<>(request.resultTarget().requiredConditions()).size() != request.resultTarget().requiredConditions().size())
                 throw new QuestionServiceException("invalid_input", 400, null, null);
@@ -56,8 +60,10 @@ public class ReportApplicationService {
             if (!tasks.isArray() || tasks.size() > 50) throw new IllegalStateException();
             var result = new ArrayList<ReportResponse>();
             var ids = new HashSet<String>();
+            var member = WorkspaceIdentity.memberId();
             for (var task : tasks) {
                 var item = project(task);
+                if (!WorkspaceIdentity.canReadDocument(item.documentId(), member)) throw new IllegalStateException();
                 if (!ids.add(item.requestId())) throw new IllegalStateException();
                 result.add(item);
             }
@@ -144,7 +150,11 @@ public class ReportApplicationService {
     /** 在固定端点提交请求专属认证，错误继续按白名单净化。 */
     private JsonNode call(String payload, String apiKey) {
         try {
-            var envelope = mapper.readTree(apiKey == null ? client.reports(payload) : client.reports(payload, apiKey));
+            var member = WorkspaceIdentity.memberId();
+            var response = member == null
+                    ? (apiKey == null ? client.reports(payload) : client.reports(payload, apiKey))
+                    : client.reports(payload, apiKey, member);
+            var envelope = mapper.readTree(response);
             if (envelope == null || !envelope.path("ok").isBoolean() || !envelope.path("ok").booleanValue()
                     || !"papertrace-internal-question-v1".equals(text(envelope, "service_version"))) throw new IllegalStateException();
             return envelope;

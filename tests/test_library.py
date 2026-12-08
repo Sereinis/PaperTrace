@@ -202,6 +202,31 @@ def test_real_parse_chunk_vector_restore_and_cached_qa(tmp_path, monkeypatch):
     assert len(calls) == 2  # 一次论文向量与一次预填查询向量。
 
 
+def test_same_pdf_has_separate_member_storage_and_cache(tmp_path):
+    """同一文件在不同工作台独立恢复，向量缓存不跨工作台命中。"""
+    calls = []
+
+    class Embedder:
+        model = "BAAI/bge-m3"
+
+        def embed(self, texts):
+            """为测试记录离线向量化行为。"""
+            calls.append(len(texts))
+            return [[1.] + [0.] * 1023 for _ in texts]
+
+    original, folder = _text_pdf(tmp_path)
+    raw = (folder / "source.pdf").read_bytes()
+    identities = [original + "_" + char * 32 for char in "ab"]
+    lib = PaperLibrary(tmp_path, embedder_factory=Embedder)
+    for identity in identities:
+        target = tmp_path / identity
+        target.mkdir()
+        (target / "source.pdf").write_bytes(raw)
+        assert lib.import_document(identity)["document_id"] == identity
+    assert calls == [1, 1]
+    assert {row["document_id"] for row in PaperLibrary(tmp_path).documents()} == set(identities)
+
+
 def test_embedding_failure_is_once_and_does_not_publish(tmp_path):
     """向量失败只尝试一批，重启和重复调用都不自动续跑。"""
     calls = []

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>成员管理 · PaperTrace</title>
+  <link rel="stylesheet" href="/app.css?v=20261207-workspaces-1">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/">PaperTrace</a><a class="local" href="/">返回工作台</a></header>
+  <main class="login-layout">
+    <section class="panel" aria-labelledby="members-title">
+      <h1 id="members-title">添加成员</h1>
+      <p class="login-error" th:if="${error != null}" th:text="${error}" role="alert"></p>
+      <p class="hint" th:if="${param.created != null}" role="status">账号已创建。成员可以用新账号登录。</p>
+      <form class="login-form" action="/members" method="post">
+        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+        <label for="username">用户名</label>
+        <input id="username" name="username" autocomplete="off" pattern="[A-Za-z0-9_.\-]{1,64}" maxlength="64" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="new-password"
+               minlength="16" maxlength="72" aria-describedby="password-hint" required>
+        <p class="hint" id="password-hint">至少 16 个字符。建议用密码管理器生成 24 位随机密码。</p>
+        <button type="submit">创建账号</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

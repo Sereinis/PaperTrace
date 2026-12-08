@@ -11,6 +11,7 @@
   const generationSource = byId("generation-source"), generationKey = byId("generation-key");
   const generationState = byId("generation-state"), generationFields = byId("generation-key-fields");
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+  const uploadIdentity = /^pdf_[0-9a-f]{64}(?:_[0-9a-f]{32})?$/;
   let exportableReport = null;
   const reportFields = ["research_question", "datasets", "model", "baselines", "training_settings", "evaluation_metrics", "results"];
   const reportLabels = ["研究问题", "数据集", "模型", "对照方法", "训练设置", "评价指标", "实验结果"];
@@ -331,7 +332,7 @@
     if (!response.ok) throw new Error();
     const tasks = await response.json();
     if (!Array.isArray(tasks) || tasks.some(t => !t || typeof t.documentId !== "string"
-        || !/^pdf_[0-9a-f]{64}$/.test(t.documentId) || typeof t.fileName !== "string"
+        || !uploadIdentity.test(t.documentId) || typeof t.fileName !== "string"
         || !["queued", "processing", "ready", "failed"].includes(t.status)
         || !Number.isSafeInteger(t.chunkCount) || t.chunkCount < 0
         || (t.status === "ready" && t.chunkCount < 1))) throw new Error();
@@ -373,7 +374,7 @@
       const response = await apiFetch("/api/uploads", {method: "POST", body: formData});
       const data = await response.json();
       if (!response.ok) { uploadState.textContent = `${uploadErrors[data?.code] || "上传失败"}；不会自动重试。`; return; }
-      if (!data || !/^pdf_[0-9a-f]{64}$/.test(data.documentId)) throw new Error();
+      if (!data || !uploadIdentity.test(data.documentId)) throw new Error();
       await observeUploads(data.documentId);
     } catch { uploadState.textContent = "上传或状态读取失败，不会自动重试；上游可能仍在处理或已计费。请稍后刷新页面查看。"; }
     finally { uploadBusy = false; setBusy(busy); }

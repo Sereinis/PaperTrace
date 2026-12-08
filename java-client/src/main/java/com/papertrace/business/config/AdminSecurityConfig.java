@@ -2,7 +2,7 @@ package com.papertrace.business.config;
 
 import com.papertrace.business.storage.PostgresAdminStore;
 import com.papertrace.business.storage.PostgresAdminStore.Account;
-import java.nio.charset.StandardCharsets;
+import com.papertrace.business.storage.PostgresMemberStore;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
@@ -34,6 +34,7 @@ public class AdminSecurityConfig {
     SecurityFilterChain workbenchSecurity(
             HttpSecurity http,
             ObjectProvider<PostgresAdminStore> adminStores,
+            ObjectProvider<PostgresMemberStore> memberStores,
             @Value("${papertrace.auth.enabled}") boolean enabled,
             @Value("${papertrace.auth.username}") String username,
             @Value("${papertrace.auth.password}") String password) throws Exception {
@@ -47,11 +48,12 @@ public class AdminSecurityConfig {
         var api = PathPatternRequestMatcher.withDefaults().matcher("/api/**");
         var loginPage = new LoginUrlAuthenticationEntryPoint("/login");
         loginPage.setFavorRelativeUris(true);
-        http.authenticationProvider(adminProvider(username, password, adminStores.getIfAvailable()))
+        http.authenticationProvider(authProvider(username, password, adminStores.getIfAvailable(), memberStores.getIfAvailable()))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/login", "/app.css", "/healthz").permitAll()
                         .requestMatchers(HttpMethod.POST, "/login").permitAll()
+                        .requestMatchers("/members").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .requestCache(AbstractHttpConfigurer::disable)
                 .exceptionHandling(errors -> errors
@@ -73,7 +75,8 @@ public class AdminSecurityConfig {
     }
 
     /** 数据库模式从持久化账号认证，本地模式使用内存账号。 */
-    private DaoAuthenticationProvider adminProvider(String username, String password, PostgresAdminStore store) {
+    private DaoAuthenticationProvider authProvider(String username, String password, PostgresAdminStore store,
+                                                   PostgresMemberStore members) {
         var encoder = new BCryptPasswordEncoder();
         UserDetailsService users;
         if (store == null) {
@@ -81,7 +84,8 @@ public class AdminSecurityConfig {
         } else {
             if (store.find().isEmpty()) store.initialize(configuredAdmin(username, password, encoder));
             users = name -> store.find().filter(account -> account.username().equals(name))
-                    .map(this::adminUser).orElseThrow(() -> new UsernameNotFoundException("管理员不存在"));
+                    .map(this::adminUser).or(() -> members.find(name).map(WorkspaceIdentity.Member::new))
+                    .orElseThrow(() -> new UsernameNotFoundException("工作台账号不存在"));
         }
         var provider = new DaoAuthenticationProvider(users);
         provider.setPasswordEncoder(encoder);
@@ -90,11 +94,10 @@ public class AdminSecurityConfig {
 
     /** 校验初始凭据并为账号生成 BCrypt 散列。 */
     private Account configuredAdmin(String username, String password, BCryptPasswordEncoder encoder) {
-        if (!username.matches("[A-Za-z0-9_.-]{1,64}")) {
+        if (!AccountCredentials.validUsername(username)) {
             throw new IllegalStateException("管理员用户名须为 1 至 64 个字母、数字、点、下划线或连字符");
         }
-        if (password.isBlank() || password.length() < 16 || password.indexOf('\0') >= 0
-                || password.getBytes(StandardCharsets.UTF_8).length > 72) {
+        if (!AccountCredentials.validPassword(password)) {
             throw new IllegalStateException("启用登录需要设置至少 16 个字符、最多 72 个 UTF-8 字节的管理员密码");
         }
         return new Account(username, encoder.encode(password));

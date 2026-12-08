@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.papertrace.business.api.QuestionResponse;
 import com.papertrace.business.api.QuestionResponse.*;
+import com.papertrace.business.config.WorkspaceIdentity;
 import com.papertrace.internal.PaperTracePythonClient;
 import java.io.IOException;
 import java.net.http.HttpTimeoutException;
@@ -32,9 +33,15 @@ public class QuestionApplicationService {
 
     /** 使用请求专属密钥，保留未提供时的服务器默认配置路径。 */
     public QuestionResponse ask(String query, String documentId, String apiKey) {
+        var member = WorkspaceIdentity.memberId();
+        if (documentId != null && !WorkspaceIdentity.canReadDocument(documentId, member)) {
+            throw new QuestionServiceException("document_not_found", 404, null, null);
+        }
         try {
-            JsonNode envelope = objectMapper.readTree(apiKey == null ? pythonClient.ask(query, documentId)
-                    : pythonClient.ask(query, documentId, apiKey));
+            var response = member == null
+                    ? (apiKey == null ? pythonClient.ask(query, documentId) : pythonClient.ask(query, documentId, apiKey))
+                    : pythonClient.ask(query, documentId, apiKey, member);
+            JsonNode envelope = objectMapper.readTree(response);
             if (envelope == null || !envelope.path("ok").isBoolean() || !envelope.path("ok").booleanValue()
                     || !"papertrace-internal-question-v1".equals(text(envelope, "service_version"))) {
                 throw new IllegalStateException("内部协议版本或成功状态无效");
